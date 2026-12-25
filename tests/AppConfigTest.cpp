@@ -1,0 +1,52 @@
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include "common/AppConfig.hpp"
+#include <cassert>
+#include <stdexcept>
+
+int main()
+{
+    const char* args[] = {"app", "/dev/video2", "capture.h264", "0", "extra"};
+    auto cfg = loadConfig(1, args);
+    assert(cfg.statsEnabled);
+    assert(cfg.camera.device == "/dev/video0" && cfg.frameLimit == 300);
+    assert(cfg.recording.path == "test.h264");
+    auto file = cfg.recording.encoder(cfg.camera);
+    auto net = cfg.network.encoder(cfg.camera);
+    assert(file.width == 640 && file.height == 480 && file.fps == 30);
+    assert(file.bitrate == 4000000 && file.gop == 60);
+    assert(net.width == 640 && net.height == 480 && net.fps == 30);
+    assert(net.bitrate == 4000000 && net.gop == 30);
+    assert(cfg.ai.workers == 3 && cfg.ai.overlayMaxAge.count() == 200);
+    assert(cfg.ai.reportMaxAge.count() == 2000);
+
+    cfg = loadConfig(4, args);
+    assert(cfg.camera.device == args[1] && cfg.recording.path == args[2]);
+    assert(cfg.frameLimit == 0 && !cfg.recording.enabled);
+    assert(cfg.network.rtspUrl == "live" && cfg.network.rtmpUrl == "push");
+    assert(cfg.ai.model == "model.rknn" && cfg.ai.probe && !cfg.ai.overlay);
+
+    cfg.camera.fps = 25;
+    cfg.camera.width = 1280;
+    cfg.camera.height = 720;
+    cfg.recording.outputSize = RecordingConfig::Size{320, 240};
+    cfg.recording.bitrate = 1000000;
+    file = cfg.recording.encoder(cfg.camera);
+    net = cfg.network.encoder(cfg.camera);
+    assert(file.width == 320 && file.height == 240 && file.fps == 25);
+    assert(file.bitrate == 1000000 && file.gop == 60);
+    assert(net.width == 1280 && net.height == 720 && net.fps == 25);
+    assert(net.bitrate == 4000000 && net.gop == 25);
+
+    auto invalid = [&](int count) {
+        try { loadConfig(count, args); }
+        catch (const std::invalid_argument&) { return true; }
+        return false;
+    };
+    assert(invalid(5));
+    for (auto text : {"", "-1", "12x", "18446744073709551616"}) {
+        args[3] = text;
+        assert(invalid(4));
+    }
+}

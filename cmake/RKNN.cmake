@@ -1,0 +1,8 @@
+set(RKNN_ROOT "${ROOT}/third_party/librknn_api" CACHE PATH "RKNN Linux SDK")
+find_path(RKNN_INCLUDE rknn_api.h HINTS "${RKNN_ROOT}/include")
+find_library(RKNN_LIB rknnrt HINTS "${RKNN_ROOT}/aarch64" "${RKNN_ROOT}/lib")
+if(NOT RKNN_INCLUDE OR NOT RKNN_LIB)
+    message(FATAL_ERROR "Set RKNN_ROOT or RKNN_INCLUDE and RKNN_LIB")
+endif()
+target_include_directories(app SYSTEM PRIVATE "${RKNN_INCLUDE}")
+target_link_libraries(app PRIVATE "${RKNN_LIB}")

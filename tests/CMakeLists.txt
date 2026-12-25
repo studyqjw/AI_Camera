@@ -1,0 +1,25 @@
+foreach(test PipelineStatsTest AppConfigTest BoundedQueueTest NetworkBranchTest DflTest YoloTest FramePoolTest InferencePoolTest VideoPipelineTest)
+    add_executable(${test} "${test}.cpp")
+    target_link_libraries(${test} PRIVATE detection)
+    target_include_directories(${test} PRIVATE "${MPP_INCLUDE}")
+    add_test(NAME ${test} COMMAND ${test})
+    set_tests_properties(${test} PROPERTIES TIMEOUT 30)
+endforeach()
+target_compile_definitions(VideoPipelineTest PRIVATE V1_FFMPEG)
+target_sources(VideoPipelineTest PRIVATE "${ROOT}/recording/RecordingBranch.cpp" "${ROOT}/core/VideoPipeline.cpp")
+
+target_compile_definitions(NetworkBranchTest PRIVATE V1_FFMPEG)
+target_sources(NetworkBranchTest PRIVATE "${ROOT}/network/NetworkBranch.cpp")
+set_tests_properties(NetworkBranchTest PROPERTIES ENVIRONMENT "V1_RTSP_URL=mock;V1_RTMP_URL=mock")
+
+set_tests_properties(AppConfigTest PROPERTIES ENVIRONMENT
+    "V1_STATS=1;V1_RECORD=0;V1_RTSP_URL=live;V1_RTMP_URL=push;V1_AI_MODEL=model.rknn;V1_AI_PROBE=1;V1_AI_OVERLAY=0")
+
+foreach(test AiBranchTest AiBranchNoRknnTest)
+    add_executable(${test} AiBranchTest.cpp "${ROOT}/ai/AiBranch.cpp")
+    target_link_libraries(${test} PRIVATE video_common)
+    add_test(NAME ${test} COMMAND ${test})
+    set_tests_properties(${test} PROPERTIES TIMEOUT 30)
+endforeach()
+target_compile_definitions(AiBranchTest PRIVATE V1_RKNN)
+target_link_libraries(AiBranchTest PRIVATE detection)

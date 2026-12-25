@@ -1,0 +1,14 @@
+set(CMAKE_SYSTEM_NAME Linux)
+set(CMAKE_SYSTEM_PROCESSOR aarch64)
+
+# Accept a compiler prefix on PATH or an absolute prefix including the final dash.
+set(CROSS_COMPILE "$ENV{CROSS_COMPILE}" CACHE STRING "ARM64 compiler prefix")
+if(NOT CROSS_COMPILE)
+    set(CROSS_COMPILE "aarch64-linux-gnu-")
+endif()
+list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES CROSS_COMPILE)
+set(CMAKE_C_COMPILER "${CROSS_COMPILE}gcc")
+set(CMAKE_CXX_COMPILER "${CROSS_COMPILE}g++")
+if(NOT CMAKE_SYSROOT AND DEFINED ENV{SYSROOT} AND NOT "$ENV{SYSROOT}" STREQUAL "")
+    set(CMAKE_SYSROOT "$ENV{SYSROOT}")
+endif()
