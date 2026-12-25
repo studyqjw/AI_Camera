@@ -17,7 +17,7 @@ public:
     bool finish();
 
 private:
-    void submit(FramePool::SharedFrame frame, const CameraConfig& camera);
+    void submit(SharedFrame frame, const CameraConfig& camera);
     void report();
 
     AIConfig config;

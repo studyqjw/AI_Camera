@@ -1,5 +1,6 @@
+#include "core/FramePool.hpp"
 #include "common/AppConfig.hpp"
-#include "core/SharedFrameQueue.hpp"
+#include "core/FrameQueues.hpp"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -31,7 +32,7 @@ static void run(int width, int height, int round, int count, bool fill, bool poo
 {
     pixelBytes = std::size_t(width) * height * 3 / 2;
     const auto slots = 2 * (depth + 1) + AIConfig{}.workers + 2;
-    std::array<FramePool::SharedFrame, depth> held{};
+    std::array<SharedFrame, depth> held{};
     std::vector<long long> samples(count);
     allocations = 0;
     std::unique_ptr<FramePool> pool;
@@ -43,7 +44,7 @@ static void run(int width, int height, int round, int count, bool fill, bool poo
     for (int i = 0; i < warmup + count; ++i) {
         if (i == warmup) allocations = 0;
         const auto start = Clock::now();
-        FramePool::Frame frame;
+        WritableFrame frame;
         if (pooled) {
             frame = pool->acquire();
         } else {

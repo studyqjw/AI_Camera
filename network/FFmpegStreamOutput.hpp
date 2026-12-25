@@ -1,6 +1,6 @@
 #pragma once
 class PipelineStats;
-#include "recording/VideoOutput.hpp"
+#include "common/VideoOutput.hpp"
 #include "common/AppConfig.hpp"
 #include <memory>
 #include <string>

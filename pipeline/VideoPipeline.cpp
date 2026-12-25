@@ -1,8 +1,8 @@
-#include "core/VideoPipeline.hpp"
+#include "pipeline/VideoPipeline.hpp"
 #ifdef V1_FFMPEG
 #include "network/NetworkBranch.hpp"
 #endif
-#include "core/FrameQueue.hpp"
+#include "camera/Camera.hpp"
 #include "hardware/RgaProcessor.hpp"
 #include "recording/RecordingBranch.hpp"
 #include <optional>
@@ -110,7 +110,7 @@ void VideoPipeline::captureLoop(RunState& state, const char* device,
             }
             lastFrame = Clock::now();
             bool replaced = false;
-            if (!state.queue.push(std::move(*raw), FrameQueue::Full::ReplaceOldest, stats ? &replaced : nullptr))
+            if (!state.queue.push(std::move(*raw), RawFrameQueue::Full::ReplaceOldest, stats ? &replaced : nullptr))
                 break;
             if (stats) {
                 stats->capture.frames.add();
@@ -168,7 +168,7 @@ bool VideoPipeline::processLoop(RunState& state, uint64_t limit, RecordingBranch
         if (stats) stats->rga.frames.add();
 
         //  4.将可写帧转换为共享只读帧（只是从shared_ptr<CameraFrame> 转为shared_ptr<const CameraFrame>）
-        FramePool::SharedFrame shared = std::move(frame);
+        SharedFrame shared = std::move(frame);
         auto outputFrame = overlay ? overlay(pool, shared, config.camera) : shared;
 #ifdef V1_FFMPEG
         //  向网络线程提交图像

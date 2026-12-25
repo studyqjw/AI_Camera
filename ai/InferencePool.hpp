@@ -1,5 +1,5 @@
 #pragma once
-#include "core/FramePool.hpp"
+#include "common/CameraFrame.hpp"
 #include "common/AppConfig.hpp"
 #include <optional>
 #include <vector>
@@ -9,6 +9,8 @@
 #include <functional>
 #include <mutex>
 #include <thread>
+
+class PipelineStats;
 
 namespace ai {
 using Clock = std::chrono::steady_clock;
@@ -20,7 +22,7 @@ struct Detection {
 };
 
 struct Input {
-    FramePool::SharedFrame nv12;
+    SharedFrame nv12;
     int width, height;
     uint64_t ticket;
     Clock::time_point submitted;
@@ -44,7 +46,7 @@ public:
     using Factory = std::function<Detector(unsigned worker)>;
     InferencePool(unsigned workers, const Factory& factory, PipelineStats* metrics = nullptr);
     ~InferencePool();
-    bool submit(FramePool::SharedFrame, const CameraConfig&);
+    bool submit(SharedFrame, const CameraConfig&);
     bool submit(const CameraFrame&, const CameraConfig&);
     std::shared_ptr<const Result> latest(std::chrono::milliseconds maxAge) const;
     Stats stats() const;

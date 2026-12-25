@@ -1,12 +1,12 @@
 # V1 摄像头录像与推流架构
 
-从 [main.cpp](../main.cpp) 进入程序，沿 [VideoPipeline.cpp](../core/VideoPipeline.cpp) 的 processLoop 和 [RecordingBranch.cpp](../recording/RecordingBranch.cpp) 的 recordFrames 阅读，就能看到一帧图像如何变成文件和网络视频。以下以当前模块目录和根目录 构建入口为准，参数是配置目标，未在开发板实测。
+从 [main.cpp](../main.cpp) 进入程序，沿 [VideoPipeline.cpp](../pipeline/VideoPipeline.cpp) 的 processLoop 和 [RecordingBranch.cpp](../recording/RecordingBranch.cpp) 的 recordFrames 阅读，就能看到一帧图像如何变成文件和网络视频。以下以当前模块目录和根目录 构建入口为准，参数是配置目标，未在开发板实测。
 
 ## 1　视频从哪里来，到哪里去
 
 ```mermaid
 flowchart TD
- A["采集线程 · V4L2_Camera"] -->|YUYV| B["FrameQueue · 最多 5 帧"]
+ A["采集线程 · V4L2_Camera"] -->|YUYV| B["RawFrameQueue · 最多 5 帧"]
  B --> C["公共处理线程 · RGA 写入 FramePool"]
  C --> D["录像队列 · 最多 5 帧 → 录像线程按需缩放"]
  D --> E["主路 MPP · H.264"]
@@ -38,12 +38,13 @@ flowchart TD
 | [AiBranch.cpp](../ai/AiBranch.cpp) | 按配置启动模型或探针，通过 attach 注册原始帧推理和可选标注回调 | 在流水线退出后调用 finish，等待推理完成、报告最后的检测结果与统计。模型模式下无成功推理则返回失败 |
 | [AppConfig.hpp](../common/AppConfig.hpp) 与 [AppConfig.cpp](../common/AppConfig.cpp) | camera 管理设备、640 × 480 和 30 fps。recording 管理文件、码率、GOP 和可选输出尺寸。network 管理发布地址和独立码率。ai 管理模型、探针、标注、线程数及结果时效 | 录像默认跟随采集尺寸。网络始终使用采集尺寸，GOP 等于帧率。两路分别生成 EncoderConfig |
 | [Camera.cpp](../camera/Camera.cpp) | V4L2_Camera 检查设备能力，设置格式与帧率，申请并映射驱动缓冲区。poll 等待后取出缓冲，复制有效像素并归还缓冲 | 去掉行尾填充，让下游在驱动复用缓冲时仍有独立数据 |
-| [BoundedQueue.hpp](../core/BoundedQueue.hpp) | push 移入，pop 用条件变量等待，close 唤醒等待者。互斥锁保护队列 | 三个队列各容纳 5 帧。队满时采集和推流淘汰最老帧，录像拒绝新帧 |
-| [VideoPipeline.cpp](../core/VideoPipeline.cpp) | run 在调用线程执行 processLoop，启动采集线程，按需创建 RecordingBranch 并提交共享帧 | 统一控制模块顺序、帧数上限、退出与异常传递 |
+| [CameraFrame.hpp](../common/CameraFrame.hpp) | WritableFrame 用于填充像素，SharedFrame 用于只读分发 | 两者共享同一帧的生命周期，转换时无需复制像素 |
+| [FrameQueues.hpp](../core/FrameQueues.hpp) 与 [BoundedQueue.hpp](../core/BoundedQueue.hpp) | push 移入，pop 用条件变量等待，close 唤醒等待者。互斥锁保护队列 | 三个队列各容纳 5 帧。队满时采集和推流淘汰最老帧，录像拒绝新帧 |
+| [VideoPipeline.cpp](../pipeline/VideoPipeline.cpp) | run 在调用线程执行 processLoop，启动采集线程，按需创建 RecordingBranch 并提交共享帧 | 统一控制模块顺序、帧数上限、退出与异常传递 |
 | [RgaProcessor.cpp](../hardware/RgaProcessor.cpp) | 检查尺寸和字节数，用 imcvtcolor 转换像素格式，用 imresize 线性缩放，复用目标内存 | 让 MPP 收到 NV12。主路尺寸相同时跳过缩放 |
 | [MppEncoder.cpp](../hardware/MppEncoder.cpp) | 创建 AVC 编码器，配置 CBR 目标码率、帧率和 GOP。把 Y、UV 数据复制到对齐的 MPP 缓冲区，按帧序号生成时间戳 | 把原始像素压成 H.264。getHeader 取解码参数 SPS/PPS，flush 取出尚未输出的数据 |
 | [RecordingBranch.cpp](../recording/RecordingBranch.cpp) | 独立管理录像队列和线程，首帧到达后初始化编码器并打开输出 | 按需缩放、编码、排空尾包并向流水线报告错误 |
-| [VideoOutput.hpp](../recording/VideoOutput.hpp) 与 [VideoWriter.cpp](../recording/VideoWriter.cpp) | OutputSession 对注册的输出依次执行 open、write，最后逆序 close。文件端先写 SPS/PPS，再追加编码包 | 主路可注册多个同步输出。当前只注册文件，打开同名文件会覆盖原内容 |
+| [VideoOutput.hpp](../common/VideoOutput.hpp) 与 [VideoWriter.cpp](../recording/VideoWriter.cpp) | OutputSession 对注册的输出依次执行 open、write，最后逆序 close。文件端先写 SPS/PPS，再追加编码包 | 主路可注册多个同步输出。当前只注册文件，打开同名文件会覆盖原内容 |
 | [NetworkBranch.cpp](../network/NetworkBranch.cpp) | 读取地址，将共享帧放入独立队列，后台线程直接调用第二个 MPP 编码器 | 持有共享引用期间缓冲区不会被复用 |
 | [FFmpegStreamOutput.cpp](../network/FFmpegStreamOutput.cpp) | 识别 IDR 关键帧，生成递增时间戳，用 FFmpeg 封装并发送已有 H.264 包 | RTSP 走 TCP，RTMP 使用 FLV。每个地址独立重连 |
 

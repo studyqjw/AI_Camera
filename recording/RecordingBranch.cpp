@@ -61,7 +61,7 @@ RecordingBranch::~RecordingBranch()
     join();
 }
 
-bool RecordingBranch::submit(FramePool::SharedFrame frame)
+bool RecordingBranch::submit(SharedFrame frame)
 {
     const bool ok = queue.push(std::move(frame), SharedFrameQueue::Full::Reject);
     if (stats) (ok ? stats->recording.accepted : stats->recording.rejected).add();

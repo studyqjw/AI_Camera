@@ -1,5 +1,5 @@
 #include "ai/AiBranch.hpp"
-#include "core/VideoPipeline.hpp"
+#include "pipeline/VideoPipeline.hpp"
 #ifdef V1_RKNN
 #include "ai/Overlay.hpp"
 #include "ai/RknnModel.hpp"
@@ -34,7 +34,7 @@ void AiBranch::attach(VideoPipeline& pipeline)
     if (!pool) return;
 #ifdef V1_RKNN
     if (!config.model.empty() && config.overlay) {
-        pipeline.setOverlay([this](FramePool& frames, FramePool::SharedFrame src,
+        pipeline.setOverlay([this](FramePool& frames, SharedFrame src,
                                    const CameraConfig& camera) {
             auto result = pool->latest(config.overlayMaxAge);
             if (!result || result->boxes.empty()) return src;
@@ -45,12 +45,12 @@ void AiBranch::attach(VideoPipeline& pipeline)
         });
     }
 #endif
-    pipeline.setFrameHandler([this](FramePool::SharedFrame frame, const CameraConfig& camera) {
+    pipeline.setFrameHandler([this](SharedFrame frame, const CameraConfig& camera) {
         submit(std::move(frame), camera);
     });
 }
 
-void AiBranch::submit(FramePool::SharedFrame frame, const CameraConfig& camera)
+void AiBranch::submit(SharedFrame frame, const CameraConfig& camera)
 {
     report();
     if (!pool->submit(frame, camera)) {

@@ -50,7 +50,7 @@ void NetworkBranch::substreamLoop(EncoderConfig sub, std::string publish, std::s
 
 }
 
-void NetworkBranch::submit(FramePool::SharedFrame nv12)
+void NetworkBranch::submit(SharedFrame nv12)
 {
     if (!active) return;
     try

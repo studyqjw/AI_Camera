@@ -35,7 +35,7 @@ struct Frame {
     int64_t timeUs;
     bool key;
 };
-using SharedFrame = std::shared_ptr<const Frame>;
+using SharedPacket = std::shared_ptr<const Frame>;
 
 // 每个目标独占复用器和发送线程，编码线程只入队。
 class Publisher {
@@ -47,7 +47,7 @@ class Publisher {
     std::thread worker;
     std::mutex mutex;
     std::condition_variable ready;
-    std::deque<SharedFrame> pending;
+    std::deque<SharedPacket> pending;
     bool needIdr = true;
     std::atomic<bool> stopping{false};
     Clock::time_point deadline{};
@@ -136,7 +136,7 @@ class Publisher {
     {
         while (!stopping)
         {
-            SharedFrame frame;
+            SharedPacket frame;
             {
                 std::unique_lock<std::mutex> lock(mutex);
                 ready.wait(lock, [&]{ return stopping || !pending.empty(); });
@@ -189,7 +189,7 @@ public:
         worker.join();
         if (metrics) metrics->discarded.add(pending.size());
     }
-    void enqueue(const SharedFrame& frame)
+    void enqueue(const SharedPacket& frame)
     {
         std::lock_guard<std::mutex> lock(mutex);
         if (pending.size() >= 15)
@@ -247,7 +247,7 @@ bool FFmpegStreamOutput::write(const Bytes& bytes)
     if (bytes.empty()) return true;
     const auto now = std::chrono::duration_cast<std::chrono::microseconds>(
         Clock::now().time_since_epoch()).count();
-    SharedFrame frame = std::make_shared<Frame>(Frame{bytes, now, isIdr(bytes)});
+    SharedPacket frame = std::make_shared<Frame>(Frame{bytes, now, isIdr(bytes)});
     for (auto& publisher : impl->publishers) publisher->enqueue(frame);
     return true;
 }

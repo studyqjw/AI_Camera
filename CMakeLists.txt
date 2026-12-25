@@ -32,7 +32,7 @@ if(V1_BUILD_APP)
         "${ROOT}/main.cpp"
         "${ROOT}/ai/AiBranch.cpp"
         "${ROOT}/camera/Camera.cpp"
-        "${ROOT}/core/VideoPipeline.cpp"
+        "${ROOT}/pipeline/VideoPipeline.cpp"
         "${ROOT}/hardware/RgaProcessor.cpp"
         "${ROOT}/hardware/MppEncoder.cpp"
         "${ROOT}/recording/RecordingBranch.cpp"

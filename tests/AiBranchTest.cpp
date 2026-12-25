@@ -3,7 +3,7 @@
 #endif
 #include "ai/AiBranch.hpp"
 #include "ai/RknnModel.hpp"
-#include "core/VideoPipeline.hpp"
+#include "pipeline/VideoPipeline.hpp"
 #include <cassert>
 #include <iostream>
 #include <sstream>

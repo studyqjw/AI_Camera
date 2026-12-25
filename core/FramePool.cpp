@@ -43,7 +43,7 @@ FramePool::FramePool(std::size_t count, std::size_t frameSize, PipelineStats* st
     }
 }
 
-FramePool::Frame FramePool::acquire(std::chrono::milliseconds timeout)
+WritableFrame FramePool::acquire(std::chrono::milliseconds timeout)
 {
     CameraFrame* slot;
     {
@@ -66,7 +66,7 @@ FramePool::Frame FramePool::acquire(std::chrono::milliseconds timeout)
 
     // 删除器持有独立状态，允许借出的帧比 FramePool 对象活得更久。
     // 锁外构造，控制块分配失败时 shared_ptr 也能安全调用删除器。
-    Frame frame(slot, [owner = state](CameraFrame* p) noexcept {
+    WritableFrame frame(slot, [owner = state](CameraFrame* p) noexcept {
         owner->recycle(p);
     });
     // RGA 失败路径可能清空目标帧，下一次借出时恢复其存储。

@@ -1,8 +1,9 @@
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
-// 单独链接 VideoPipeline、FrameQueue、FramePool 和 InferencePool，模拟板端硬件。
-#include "core/VideoPipeline.hpp"
+// 单独链接 VideoPipeline、RawFrameQueue、FramePool 和 InferencePool，模拟板端硬件。
+#include "pipeline/VideoPipeline.hpp"
+#include "camera/Camera.hpp"
 #include "core/PipelineStats.hpp"
 #include "hardware/RgaProcessor.hpp"
 #include "hardware/MppEncoder.hpp"
@@ -18,7 +19,7 @@ static int marked = 0;
 static bool drawing = false;
 NetworkBranch::NetworkBranch(const CameraConfig&, const NetworkConfig&, PipelineStats*) {}
 NetworkBranch::~NetworkBranch() = default;
-void NetworkBranch::submit(FramePool::SharedFrame f)
+void NetworkBranch::submit(SharedFrame f)
 {
     if (drawing) {
         assert(f->data[0]==145 && f->data[4]==54);
@@ -95,7 +96,7 @@ int main()
     Sink sink;
     PipelineStats stats;
     VideoPipeline pipeline(cfg, &stats);
-    FramePool::SharedFrame held;
+    SharedFrame held;
     ai::InferencePool aiPool(3, [](unsigned) {
         return [](const ai::Input& in) {
             std::this_thread::sleep_for(3ms);

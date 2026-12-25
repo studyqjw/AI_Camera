@@ -1,5 +1,5 @@
 #pragma once
-#include "recording/VideoOutput.hpp"
+#include "common/VideoOutput.hpp"
 #include <fstream>
 #include <string>
 

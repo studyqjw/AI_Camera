@@ -1,4 +1,4 @@
-#include "core/VideoPipeline.hpp"
+#include "pipeline/VideoPipeline.hpp"
 #include "recording/VideoWriter.hpp"
 #include "ai/AiBranch.hpp"
 #include <exception>

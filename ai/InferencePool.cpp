@@ -46,7 +46,7 @@ bool InferencePool::submit(const CameraFrame& frame, const CameraConfig& config)
     return submit(std::move(copy), config);
 }
 
-bool InferencePool::submit(FramePool::SharedFrame frame, const CameraConfig& config)
+bool InferencePool::submit(SharedFrame frame, const CameraConfig& config)
 {
     const int w = config.width, h = config.height;
     if (!frame || !frame->data || w <= 0 || h <= 0 || w % 2 || h % 2 ||

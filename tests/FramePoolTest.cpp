@@ -16,14 +16,14 @@ int main()
         FramePool invalid(0, 6);
         assert(false);
     } catch (const std::invalid_argument&) {}
-    FramePool::SharedFrame survivor;
+    SharedFrame survivor;
     {
         FramePool pool(2, 6);
         auto first = pool.acquire();
         auto address = first->data.get();
         first->sequence = 12;
         first->data[0] = 42;
-        FramePool::SharedFrame reader = first;
+        SharedFrame reader = first;
         first.reset();
         auto second = pool.acquire();
         assert(second->data.get() != address);

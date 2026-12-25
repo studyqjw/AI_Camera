@@ -95,7 +95,7 @@ void drawLabel(uint8_t* y, uint8_t* uv, int w, int h, const Detection& box)
 }
 }
 
-FramePool::SharedFrame overlay(FramePool& pool, FramePool::SharedFrame source,
+SharedFrame overlay(FramePool& pool, SharedFrame source,
                               const CameraConfig& cfg, const std::vector<Detection>& boxes)
 {
     if (boxes.empty()) return source;

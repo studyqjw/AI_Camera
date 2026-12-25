@@ -6,7 +6,7 @@ foreach(test PipelineStatsTest AppConfigTest BoundedQueueTest NetworkBranchTest 
     set_tests_properties(${test} PROPERTIES TIMEOUT 30)
 endforeach()
 target_compile_definitions(VideoPipelineTest PRIVATE V1_FFMPEG)
-target_sources(VideoPipelineTest PRIVATE "${ROOT}/recording/RecordingBranch.cpp" "${ROOT}/core/VideoPipeline.cpp")
+target_sources(VideoPipelineTest PRIVATE "${ROOT}/recording/RecordingBranch.cpp" "${ROOT}/pipeline/VideoPipeline.cpp")
 
 target_compile_definitions(NetworkBranchTest PRIVATE V1_FFMPEG)
 target_sources(NetworkBranchTest PRIVATE "${ROOT}/network/NetworkBranch.cpp")

@@ -8,3 +8,6 @@ struct CameraFrame {
     std::size_t size;
     uint32_t sequence;
 };
+
+using WritableFrame = std::shared_ptr<CameraFrame>;
+using SharedFrame = std::shared_ptr<const CameraFrame>;

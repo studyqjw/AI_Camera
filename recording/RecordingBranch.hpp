@@ -1,12 +1,14 @@
 #pragma once
 
 #include "common/AppConfig.hpp"
-#include "core/SharedFrameQueue.hpp"
-#include "recording/VideoOutput.hpp"
+#include "core/FrameQueues.hpp"
+#include "common/VideoOutput.hpp"
 #include <exception>
 #include <functional>
 #include <thread>
 #include <vector>
+
+class PipelineStats;
 
 class RecordingBranch
 {
@@ -17,7 +19,7 @@ public:
     ~RecordingBranch();
 
     // 满队列拒绝新帧，已入队的帧按顺序处理。
-    bool submit(FramePool::SharedFrame frame);
+    bool submit(SharedFrame frame);
     void close();
     // 排空队列并等待录像线程结束，在调用线程重新抛出录像异常。
     bool finish();

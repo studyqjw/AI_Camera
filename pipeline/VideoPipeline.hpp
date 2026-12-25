@@ -1,12 +1,13 @@
 #pragma once
-#include "camera/Camera.hpp"
-#include "recording/VideoOutput.hpp"
-#include "core/FrameQueue.hpp"
+#include "common/AppConfig.hpp"
+#include "common/VideoOutput.hpp"
+#include "core/FrameQueues.hpp"
 #include "core/FramePool.hpp"
 #include <atomic>
 #include <exception>
 #include <functional>
 #include <utility>
+#include <vector>
 
 class RecordingBranch;
 
@@ -19,9 +20,9 @@ public:
     void addOutput(VideoOutput& output);
 
     // 公共处理线程调用。异步消费者保留共享引用，不得修改像素。
-    using FrameHandler = std::function<void(FramePool::SharedFrame, const CameraConfig&)>;
+    using FrameHandler = std::function<void(SharedFrame, const CameraConfig&)>;
     void setFrameHandler(FrameHandler handler);
-    using Overlay = std::function<FramePool::SharedFrame(FramePool&, FramePool::SharedFrame, const CameraConfig&)>;
+    using Overlay = std::function<SharedFrame(FramePool&, SharedFrame, const CameraConfig&)>;
     void setOverlay(Overlay fn) { overlay = std::move(fn); }
 
     // limit 为 0 时持续采集，收到停止请求后排空队列。
@@ -31,7 +32,7 @@ private:
     // 每次 run 创建新队列。异常和返回值只在对应线程 join 后读取。
     struct RunState
     {
-        FrameQueue queue;                   //  原始数据队列，保存摄像头采集的 YUYV 图像
+        RawFrameQueue queue;                   //  原始数据队列，保存摄像头采集的 YUYV 图像
         std::atomic<bool> done{false};   //  结束标志
         std::exception_ptr captureError;   //  线程抛出的异常
     };

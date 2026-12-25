@@ -1,14 +1,13 @@
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
-#include "core/FrameQueue.hpp"
-#include "core/SharedFrameQueue.hpp"
+#include "core/FrameQueues.hpp"
 #include <cassert>
 #include <future>
 
 int main()
 {
-    FrameQueue capture;
+    RawFrameQueue capture;
     SharedFrameQueue recording, network;
     using Full = SharedFrameQueue::Full;
     for (uint32_t i = 1; i <= 6; ++i)
