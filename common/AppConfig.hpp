@@ -6,7 +6,7 @@
 #include <string>
 
 struct CameraConfig {
-    std::string device = "/dev/video0";
+    std::string device = "/dev/video11";
     int width = 640;
     int height = 480;
     int fps = 30;

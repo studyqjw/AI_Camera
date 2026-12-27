@@ -12,7 +12,8 @@
 
 enum class PixelFormat{
     MJPG, 
-    YUYV 
+    YUYV,
+    NV12
 };
 
 // 定义Camera父类抽象类
@@ -59,7 +60,12 @@ class V4L2_Camera : public Camera{
         void startStreaming();          //  开启流媒体采集
         void enqueue(uint32_t index);   //  向内核请求缓冲区
         void release() noexcept;        //  承诺不会抛出异常
-
+        bool isMultiPlanar() const noexcept
+        {
+            return captureType == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
+        }
+        v4l2_buf_type captureType = V4L2_BUF_TYPE_VIDEO_CAPTURE;    //  摄像头初始值为单平面
+        unsigned int numPlanes = 1;     //  图像平面数
 };
 
 

@@ -12,7 +12,6 @@
 
 using namespace std;
 namespace {
-constexpr auto captureType = V4L2_BUF_TYPE_VIDEO_CAPTURE;
 constexpr auto memoryType = V4L2_MEMORY_MMAP;
 
 static int control(int fd, unsigned long request, void *arg) 
@@ -49,9 +48,13 @@ V4L2_Camera::V4L2_Camera(const std::string &device,const std::string &format,con
     {
         pixelFormat = PixelFormat::YUYV;
     }
+    else if(format == "NV12")
+    {
+        pixelFormat = PixelFormat::NV12;
+    }
     else {
         //  抛出参数错误的异常
-        throw std::invalid_argument("Expected MJPG or YUYV");
+        throw std::invalid_argument("Expected format");
     }
 
     fd = open(device.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
@@ -88,59 +91,206 @@ void V4L2_Camera::config(const CameraConfig &video)
     const auto flags = (caps.capabilities & V4L2_CAP_DEVICE_CAPS) ? 
                                 caps.device_caps : caps.capabilities;
 
-    
-    if (!(flags & V4L2_CAP_VIDEO_CAPTURE) || !(flags & V4L2_CAP_STREAMING)) 
+    // 2. 检查是否支持流式采集
+    if (!(flags & V4L2_CAP_STREAMING))
     {
-        throw std::runtime_error("Expected a single-planar V4L2 streaming capture node");
+        throw std::runtime_error("Device does not support streaming");
+    }
+    // 3. 自动选择采集接口，并检查请求的像素格式
+    uint32_t fourcc{};
+    switch (pixelFormat)
+    {
+        case PixelFormat::MJPG:
+            fourcc = V4L2_PIX_FMT_MJPEG;
+            break;
+
+        case PixelFormat::YUYV:
+            fourcc = V4L2_PIX_FMT_YUYV;
+            break;
+
+        case PixelFormat::NV12:
+            fourcc = V4L2_PIX_FMT_NV12;
+            break;
+    }
+    auto supportsFormat = [&](v4l2_buf_type type)
+    {
+        v4l2_fmtdesc desc{};
+        desc.type = type;
+
+        for (desc.index = 0; ; ++desc.index)
+        {
+            if (control(fd, VIDIOC_ENUM_FMT, &desc) < 0)
+            {
+                if (errno == EINVAL)
+                    return false;
+
+                throw std::system_error( errno, std::generic_category(), "VIDIOC_ENUM_FMT");
+            }
+
+            if (desc.pixelformat == fourcc)
+                return true;
+        }
+    };
+    if ((flags & V4L2_CAP_VIDEO_CAPTURE) && supportsFormat(V4L2_BUF_TYPE_VIDEO_CAPTURE))
+    {
+        captureType = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    }
+    else if ((flags & V4L2_CAP_VIDEO_CAPTURE_MPLANE) && supportsFormat(V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE))
+    {
+        captureType = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
+    }
+    else
+    {
+        throw std::runtime_error("Requested capture format is unsupported");
     }
 
     //  设置图像格式
     v4l2_format format{};
     format.type = captureType;
-    auto &pix = format.fmt.pix;
-    const auto fourcc = this->pixelFormat == PixelFormat::MJPG ? V4L2_PIX_FMT_MJPEG : V4L2_PIX_FMT_YUYV;
-    pix.width = video.width;
-    pix.height = video.height;
-    pix.pixelformat = fourcc;
-    pix.field = V4L2_FIELD_NONE;
-    checked(fd, VIDIOC_S_FMT, &format, "VIDIOC_S_FMT");
 
-    //  判断实际设置的图像格式是否符合要求
-    if (pix.width != static_cast<unsigned>(video.width) ||
-        pix.height != static_cast<unsigned>(video.height) || pix.pixelformat != fourcc ||
-        pix.field != V4L2_FIELD_NONE) {
-        throw std::runtime_error(
-            "Driver changed format, dimensions or field; check v4l2-ctl --list-formats-ext");
-    }
-
-    //  例如640*480
-    rows = pix.height;          //  行数640行
-    rowBytes = pix.width * 2;   //  一行有 480*2 个字节（取决于像素格式）
-    stride = pix.bytesperline;  //  行间距
-    if (pixelFormat == PixelFormat::YUYV && (stride < rowBytes || stride > pix.sizeimage / rows)) 
+    uint32_t actualWidth = 0;
+    uint32_t actualHeight = 0;
+    uint32_t actualFormat = 0;
+    uint32_t actualField = 0;
+    size_t sizeImage = 0;
+    if (isMultiPlanar())
     {
-        throw std::runtime_error("Invalid YUYV stride or sizeimage");
+        // 多平面 API
+        auto &pix = format.fmt.pix_mp;
+
+        pix.width = video.width;
+        pix.height = video.height;
+        pix.pixelformat = fourcc;
+        pix.field = V4L2_FIELD_NONE;
+
+        checked(fd, VIDIOC_S_FMT, &format, "VIDIOC_S_FMT");
+
+        actualWidth = pix.width;
+        actualHeight = pix.height;
+        actualFormat = pix.pixelformat;
+        actualField = pix.field;
+
+        numPlanes = pix.num_planes;
+
+        if (numPlanes != 1)
+        {
+            throw std::runtime_error(
+                "Only one memory plane is supported");
+        }
+
+        stride = pix.plane_fmt[0].bytesperline;
+        sizeImage = pix.plane_fmt[0].sizeimage;
+    }
+    else
+    {
+        // 单平面 API
+        auto &pix = format.fmt.pix;
+
+        pix.width = video.width;
+        pix.height = video.height;
+        pix.pixelformat = fourcc;
+        pix.field = V4L2_FIELD_NONE;
+
+        checked(fd, VIDIOC_S_FMT, &format, "VIDIOC_S_FMT");
+
+        actualWidth = pix.width;
+        actualHeight = pix.height;
+        actualFormat = pix.pixelformat;
+        actualField = pix.field;
+
+        numPlanes = 1;
+        stride = pix.bytesperline;
+        sizeImage = pix.sizeimage;
+    }
+    // 5. 统一检查实际返回的格式
+    if (actualWidth != static_cast<unsigned>(video.width) ||
+        actualHeight != static_cast<unsigned>(video.height) ||
+        actualFormat != fourcc ||
+        actualField != V4L2_FIELD_NONE)
+    {
+        throw std::runtime_error(
+            "Driver changed requested camera format");
+    }
+    //  行数为实际分辨率的高
+    rows = actualHeight;
+
+    // 6. 根据像素格式计算每行有效字节数
+    switch (pixelFormat)
+    {
+        case PixelFormat::YUYV:
+        {
+            rowBytes = size_t(actualWidth) * 2;
+
+            if ((actualWidth & 1) ||
+                stride < rowBytes ||
+                sizeImage < size_t(stride) * rows)
+            {
+                throw std::runtime_error( "Invalid YUYV layout");
+            }
+
+            break;
+        }
+        case PixelFormat::NV12:
+        {
+            rowBytes = actualWidth;
+
+            if ((actualWidth & 1) ||
+                (actualHeight & 1) ||
+                stride < rowBytes ||
+                sizeImage < size_t(stride) * rows * 3 / 2)
+            {
+                throw std::runtime_error( "Invalid NV12 layout");
+            }
+
+            break;
+        }
+        case PixelFormat::MJPG:
+        {
+            // MJPG 是压缩数据，不按固定行大小处理
+            rowBytes = 0;
+
+            if (sizeImage == 0)
+            {
+                throw std::runtime_error( "Invalid MJPG sizeimage");
+            }
+
+            break;
+        }
     }
 
-
-    // timeperframe 表示每帧占用的秒数。固定帧率设备可只读取当前值。
+    // 7. 设置帧率
     v4l2_streamparm params{};
     params.type = captureType;
-    //  获取流参数
-    checked(fd, VIDIOC_G_PARM, &params, "VIDIOC_G_PARM");
 
-    auto &capture = params.parm.capture;
-    auto &period = capture.timeperframe;
-    if (capture.capability & V4L2_CAP_TIMEPERFRAME) 
+    if (control(fd, VIDIOC_G_PARM, &params) == 0)
     {
-        period = {1, static_cast<unsigned>(video.fps)};
-        checked(fd, VIDIOC_S_PARM, &params, "VIDIOC_S_PARM");
+        auto &capture = params.parm.capture;
+
+        if (capture.capability & V4L2_CAP_TIMEPERFRAME)
+        {
+            capture.timeperframe.numerator = 1;
+            capture.timeperframe.denominator = video.fps;
+
+            checked(fd, VIDIOC_S_PARM, &params, "VIDIOC_S_PARM");
+        }
+
+        const auto &period = capture.timeperframe;
+
+        if (period.numerator && period.denominator)
+        {
+            double actualFps = static_cast<double>(period.denominator) / period.numerator;
+
+            std::cerr << "Camera FPS: " << actualFps << '\n';
+        }
     }
-    if (!period.numerator || std::uint64_t(period.numerator) * video.fps != period.denominator) 
+    else
     {
-        throw std::runtime_error("Requested FPS unavailable; driver returned timeperframe " +
-                                 std::to_string(period.numerator) + "/" +
-                                 std::to_string(period.denominator));
+        if (errno != EINVAL && errno != ENOTTY)
+        {
+            throw std::system_error(errno, std::generic_category(), "VIDIOC_G_PARM");
+        }
+
+        std::cerr << "Camera does not expose frame rate control\n";
     }
 }
 
@@ -158,23 +308,37 @@ void V4L2_Camera::startStreaming()
     }
     //  预留容量，减少动态扩容
     mapBuffers.reserve(request.count);
+    // 2. 查询并映射每个缓冲区
     for (unsigned i = 0; i < request.count; ++i) 
     {
         //  请求每个缓冲区的信息（起始地址，长度等）
+        v4l2_plane planes[VIDEO_MAX_PLANES]{};
         v4l2_buffer buffer{};
         buffer.type = captureType;
         buffer.memory = memoryType;
         buffer.index = i;
+        if (isMultiPlanar())
+        {
+            buffer.m.planes = planes;
+            buffer.length = numPlanes;
+        }
         checked(fd, VIDIOC_QUERYBUF, &buffer, "VIDIOC_QUERYBUF");
+        // 根据采集接口获取映射长度和偏移
+        const auto length = isMultiPlanar() ? planes[0].length : buffer.length;
+        const auto offset = isMultiPlanar() ? planes[0].m.mem_offset : buffer.m.offset;
+        if (length == 0)
+        {
+            throw std::runtime_error( "Invalid V4L2 buffer length");
+        }
         //  映射缓冲区到用户态
-        void *address = mmap(nullptr, buffer.length, PROT_READ | PROT_WRITE, MAP_SHARED, fd, buffer.m.offset);
+        void *address = mmap(nullptr, length, PROT_READ | PROT_WRITE, MAP_SHARED, fd, offset);
         if (address == MAP_FAILED) 
         {
             throw std::system_error(errno, std::generic_category(), "mmap");
         }
         mapBuffers.push_back({
             address, 
-            buffer.length
+            length
         });
         //  映射完成后将缓冲区交给驱动写入数据
         enqueue(i);
@@ -188,10 +352,16 @@ void V4L2_Camera::startStreaming()
 
 void V4L2_Camera::enqueue(std::uint32_t index) 
 {
+    v4l2_plane planes[VIDEO_MAX_PLANES]{};
     v4l2_buffer buffer{};
     buffer.type = captureType;
     buffer.memory = memoryType;
     buffer.index = index;
+    if (isMultiPlanar())
+    {
+        buffer.m.planes = planes;
+        buffer.length = numPlanes;
+    }
     checked(fd, VIDIOC_QBUF, &buffer, "VIDIOC_QBUF");
 }
 
