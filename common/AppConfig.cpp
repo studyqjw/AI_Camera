@@ -1,6 +1,7 @@
 #include "common/AppConfig.hpp"
 #include <charconv>
 #include <cstdlib>
+#include <limits>
 #include <stdexcept>
 #include <string_view>
 
@@ -25,7 +26,7 @@ AppConfig loadConfig(int argc, const char* const* argv)
         if (argc > 4 || result.ec != std::errc{} || result.ptr != end)
             throw std::invalid_argument("Usage: app [device [output.h264 [frame_count]]]");
     }
-    auto cameraValue = [](const char* key, int& value) {
+    auto positiveInt = [](const char* key, int& value) {
         const auto input = env(key);
         if (input.empty()) return;
         const auto end = input.data() + input.size();
@@ -33,9 +34,9 @@ AppConfig loadConfig(int argc, const char* const* argv)
         if (parsed.ec != std::errc{} || parsed.ptr != end || value <= 0)
             throw std::invalid_argument(std::string("Invalid ") + key);
     };
-    cameraValue("V1_CAMERA_WIDTH", config.camera.width);
-    cameraValue("V1_CAMERA_HEIGHT", config.camera.height);
-    cameraValue("V1_CAMERA_FPS", config.camera.fps);
+    positiveInt("V1_CAMERA_WIDTH", config.camera.width);
+    positiveInt("V1_CAMERA_HEIGHT", config.camera.height);
+    positiveInt("V1_CAMERA_FPS", config.camera.fps);
     if (config.camera.width % 2 || config.camera.height % 2)
         throw std::invalid_argument("NV12 requires even camera dimensions");
     const auto format = env("V1_CAMERA_FORMAT");
@@ -44,6 +45,15 @@ AppConfig loadConfig(int argc, const char* const* argv)
             throw std::invalid_argument("V1_CAMERA_FORMAT must be AUTO, NV12 or YUYV");
         config.camera.format = format;
     }
+    auto bitrate = [&](const char* key, int& value) {
+        positiveInt(key, value);
+        // MPP stores both CBR bounds in signed 32-bit fields.
+        if (value * 15LL / 16 == 0 || value * 17LL / 16 > std::numeric_limits<std::int32_t>::max())
+            throw std::invalid_argument(std::string("Invalid ") + key + " for MPP CBR");
+    };
+    bitrate("V1_RECORD_BITRATE", config.recording.bitrate);
+    bitrate("V1_NETWORK_BITRATE", config.network.bitrate);
+    positiveInt("V1_RECORD_GOP", config.recording.gop);
     config.statsEnabled = env("V1_STATS") == "1";
     config.recording.enabled = env("V1_RECORD") != "0";
     config.network.rtspUrl = env("V1_RTSP_URL");

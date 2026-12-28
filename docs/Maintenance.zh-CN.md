@@ -55,7 +55,9 @@ ffmpeg -v error -f h264 -i "$out/local.h264" -f null -
 ### 启动、参数与构建
 
 - [AppConfig.hpp](../common/AppConfig.hpp) 定义默认值和两路 encoder()，[AppConfig.cpp](../common/AppConfig.cpp) 的 loadConfig 负责解析。命令为 ./app [设备 [输出文件 [帧数]]]，默认 /dev/video11、test.h264、300。同名输出会覆盖。宽高必须是正偶数，帧率为正整数。
-- 现有开关为 V1_CAMERA_WIDTH、V1_CAMERA_HEIGHT、V1_CAMERA_FPS、V1_CAMERA_FORMAT（AUTO/NV12/YUYV）、V1_STATS=1、V1_RECORD=0、V1_RTSP_URL、V1_RTMP_URL、V1_AI_MODEL、V1_AI_PROBE=1、V1_AI_OVERLAY=0。模型优先于探针。码率、录像尺寸、线程数和结果时效目前没有环境变量入口。
+- 采集和分支开关包括 V1_CAMERA_WIDTH、V1_CAMERA_HEIGHT、V1_CAMERA_FPS、V1_CAMERA_FORMAT（AUTO/NV12/YUYV）、V1_STATS=1、V1_RECORD=0、V1_RTSP_URL、V1_RTMP_URL、V1_AI_MODEL、V1_AI_PROBE=1、V1_AI_OVERLAY=0。模型优先于探针。录像尺寸、线程数和结果时效目前没有环境变量入口。
+- 录像和推流的目标码率分别由 `V1_RECORD_BITRATE` 和 `V1_NETWORK_BITRATE` 设置，单位为 bit/s，默认均为 4000000。RTSP 和 RTMP 共用推流码率。`V1_RECORD_GOP` 设置录像关键帧间隔，默认 60 帧。推流关键帧间隔始终取采集帧率。
+- 例如，执行 `export V1_RECORD_BITRATE=8000000 V1_NETWORK_BITRATE=1500000 V1_RECORD_GOP=90` 后启动程序，录像目标为 8 Mbps，推流目标为 1.5 Mbps。三个变量留空时使用默认值。请填十进制正整数，带单位的值（如 `8M`）或超出 MPP 码率字段范围的值会导致启动失败，报错会指出变量名。
 - [根 CMake](../CMakeLists.txt) 控制 app、测试、基准和可选源文件。V1_FFMPEG 默认 ON，V1_RKNN 默认 OFF。缺库时依次核对 [Rockchip](../cmake/Rockchip.cmake)、[FFmpeg](../cmake/FFmpeg.cmake)、[RKNN](../cmake/RKNN.cmake) 的实际路径与目标架构。交叉编译看[工具链](../aarch64-toolchain.cmake)，换架构用新构建目录。板端用 file ./app 和 ldd ./app 核对架构及缺库，安装搜索路径含 $ORIGIN/lib。优先修改源文件和构建配置，避免直接改 build、release 里的副本。
 - 优化可维护性时，先在配置层统一校验，再传给分支。启动时打印实际尺寸、格式、编码目标和启用的分支，隐藏推流地址里的凭据。用 [AppConfigTest](../tests/AppConfigTest.cpp) 覆盖默认值、边界、非法尾字符和参数优先级。
 
