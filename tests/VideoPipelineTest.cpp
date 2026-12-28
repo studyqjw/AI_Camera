@@ -29,12 +29,21 @@ void NetworkBranch::submit(SharedFrame f)
 
 using namespace std::chrono_literals;
 
-V4L2_Camera::V4L2_Camera(const std::string&, const std::string&, const CameraConfig&) {}
+V4L2_Camera::V4L2_Camera(const std::string& device, const std::string& format, const CameraConfig&) {
+    assert(format == "AUTO");
+    pixelFormat = device == "isp" ? PixelFormat::NV12 : PixelFormat::YUYV;
+}
 V4L2_Camera::~V4L2_Camera() = default;
-PixelFormat V4L2_Camera::get_format() const { return PixelFormat::YUYV; }
+PixelFormat V4L2_Camera::get_format() const { return pixelFormat; }
 std::optional<CameraFrame> V4L2_Camera::readFrame(int)
 {
     std::this_thread::sleep_for(1ms);
+    if (pixelFormat == PixelFormat::NV12) {
+        CameraFrame frame{std::make_unique<uint8_t[]>(6), 6, static_cast<uint32_t>(++rows)};
+        frame.data[0] = uint8_t(frame.sequence);
+        frame.data[5] = 177;
+        return frame;
+    }
     return CameraFrame{nullptr, 0, static_cast<uint32_t>(++rows)};
 }
 bool RgaProcessor::yuyvToNV12(const CameraFrame& src, CameraFrame& dst, const CameraConfig&) const
@@ -93,6 +102,17 @@ int main()
     AppConfig cfg;
     cfg.camera.width = cfg.camera.height = 2;
     std::atomic<bool> stop{false};
+    {
+        PipelineStats counters;
+        VideoPipeline isp(cfg, &counters);
+        int received = 0;
+        isp.setFrameHandler([&](auto f, const auto&) {
+            assert(f->size == 6 && f->data[5] == 177 && f->data[0] == uint8_t(f->sequence));
+            ++received;
+        });
+        assert(isp.run("isp", 3, stop));
+        assert(received == 3 && counters.rga.frames.get() == 0);
+    }
     Sink sink;
     PipelineStats stats;
     VideoPipeline pipeline(cfg, &stats);

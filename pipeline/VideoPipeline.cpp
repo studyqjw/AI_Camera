@@ -93,7 +93,8 @@ void VideoPipeline::captureLoop(RunState& state, const char* device,
 {
     try
     {
-        V4L2_Camera camera(device, "YUYV", config.camera);
+        V4L2_Camera camera(device, config.camera.format, config.camera);
+        state.nativeNV12 = camera.get_format() == PixelFormat::NV12;
         using Clock = std::chrono::steady_clock;
         auto lastFrame = Clock::now();
         while (!state.done && !stopRequested)
@@ -160,12 +161,19 @@ bool VideoPipeline::processLoop(RunState& state, uint64_t limit, RecordingBranch
             continue;
         }
         //  3.对原始数据进行RGA转换为NV12
-        if (!timed(stats ? &stats->rga.convert : nullptr,
-                   [&] { return rga.yuyvToNV12(*raw, *frame, config.camera); })) {
-            if (stats) stats->rga.failures.add();
-            throw std::runtime_error("YUYV conversion failed");
+        if (state.nativeNV12) {
+            if (!raw->data || raw->size != frame->size)
+                throw std::runtime_error("Unexpected NV12 payload size");
+            frame->data.swap(raw->data);
+            frame->sequence = raw->sequence;
+        } else {
+            if (!timed(stats ? &stats->rga.convert : nullptr,
+                       [&] { return rga.yuyvToNV12(*raw, *frame, config.camera); })) {
+                if (stats) stats->rga.failures.add();
+                throw std::runtime_error("YUYV conversion failed");
+            }
+            if (stats) stats->rga.frames.add();
         }
-        if (stats) stats->rga.frames.add();
 
         //  4.将可写帧转换为共享只读帧（只是从shared_ptr<CameraFrame> 转为shared_ptr<const CameraFrame>）
         SharedFrame shared = std::move(frame);

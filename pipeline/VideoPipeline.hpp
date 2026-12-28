@@ -32,7 +32,8 @@ private:
     // 每次 run 创建新队列。异常和返回值只在对应线程 join 后读取。
     struct RunState
     {
-        RawFrameQueue queue;                   //  原始数据队列，保存摄像头采集的 YUYV 图像
+        bool nativeNV12 = false; // Published by the first queue push.
+        RawFrameQueue queue;                   //  保存摄像头采集的 NV12 或 YUYV 图像
         std::atomic<bool> done{false};   //  结束标志
         std::exception_ptr captureError;   //  线程抛出的异常
     };

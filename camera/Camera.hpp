@@ -1,6 +1,7 @@
 #ifndef _CAMERA_HPP__
 #define _CAMERA_HPP__
 
+#include <linux/videodev2.h>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -56,7 +57,7 @@ class V4L2_Camera : public Camera{
         size_t stride = 0;              //  行间距大小
         size_t rows = 0;                //  行数
 
-        void config(const CameraConfig &video);   //  相机参数配置
+        void config(const CameraConfig &video, bool automatic);   //  相机参数配置
         void startStreaming();          //  开启流媒体采集
         void enqueue(uint32_t index);   //  向内核请求缓冲区
         void release() noexcept;        //  承诺不会抛出异常

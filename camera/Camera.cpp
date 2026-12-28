@@ -40,6 +40,9 @@ void checked(int fd, unsigned long request, void *arg, const char *operation)
 //  有参构造
 V4L2_Camera::V4L2_Camera(const std::string &device,const std::string &format,const CameraConfig &video)
 {
+    if (video.width <= 0 || video.height <= 0 || video.fps <= 0)
+        throw invalid_argument("Camera dimensions and FPS must be positive");
+
     if(format == "MJPG")
     {
         pixelFormat = PixelFormat::MJPG;
@@ -48,7 +51,7 @@ V4L2_Camera::V4L2_Camera(const std::string &device,const std::string &format,con
     {
         pixelFormat = PixelFormat::YUYV;
     }
-    else if(format == "NV12")
+    else if(format == "NV12" || format == "AUTO")
     {
         pixelFormat = PixelFormat::NV12;
     }
@@ -67,9 +70,9 @@ V4L2_Camera::V4L2_Camera(const std::string &device,const std::string &format,con
     
     //  构造中途失败时对象的析构函数不会运行，必须回收已映射的部分缓冲区。
     try {
-        config(video);
+        config(video, format == "AUTO");
         startStreaming();
-        cerr << device << " " << format << " " << video.width << "x" << video.height
+        cerr << device << " " << (format == "AUTO" ? (pixelFormat == PixelFormat::NV12 ? "NV12" : "YUYV") : format) << " " << video.width << "x" << video.height
             << " requested fps=" << video.fps << " buffers_num=" << mapBuffers.size() << '\n';
     } catch (...) {
         release();
@@ -80,7 +83,7 @@ V4L2_Camera::V4L2_Camera(const std::string &device,const std::string &format,con
 
 
 
-void V4L2_Camera::config(const CameraConfig &video)
+void V4L2_Camera::config(const CameraConfig &video, bool automatic)
 {
     //  获取摄像头支持的格式
     v4l2_capability caps{};
@@ -131,17 +134,23 @@ void V4L2_Camera::config(const CameraConfig &video)
                 return true;
         }
     };
-    if ((flags & V4L2_CAP_VIDEO_CAPTURE) && supportsFormat(V4L2_BUF_TYPE_VIDEO_CAPTURE))
+    auto selectCapture = [&]() {
+        if ((flags & V4L2_CAP_VIDEO_CAPTURE) && supportsFormat(V4L2_BUF_TYPE_VIDEO_CAPTURE))
+            captureType = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+        else if ((flags & V4L2_CAP_VIDEO_CAPTURE_MPLANE) && supportsFormat(V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE))
+            captureType = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
+        else
+            return false;
+        return true;
+    };
+    if (!selectCapture())
     {
-        captureType = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-    }
-    else if ((flags & V4L2_CAP_VIDEO_CAPTURE_MPLANE) && supportsFormat(V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE))
-    {
-        captureType = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
-    }
-    else
-    {
-        throw std::runtime_error("Requested capture format is unsupported");
+        if (!automatic)
+            throw runtime_error("Requested capture format is unsupported");
+        fourcc = V4L2_PIX_FMT_YUYV;
+        pixelFormat = PixelFormat::YUYV;
+        if (!selectCapture())
+            throw runtime_error("Expected NV12 or YUYV. For IMX415 select the ISP output, not a RAW capture node.");
     }
 
     //  设置图像格式
@@ -209,7 +218,9 @@ void V4L2_Camera::config(const CameraConfig &video)
         actualField != V4L2_FIELD_NONE)
     {
         throw std::runtime_error(
-            "Driver changed requested camera format");
+            "Driver returned " + to_string(actualWidth) + "x" + to_string(actualHeight) +
+            " fourcc=" + to_string(actualFormat) + " field=" + to_string(actualField) +
+            ". Check ISP output size and pixel format.");
     }
     //  行数为实际分辨率的高
     rows = actualHeight;
@@ -372,76 +383,248 @@ PixelFormat V4L2_Camera::get_format() const
 }
 
 
-std::optional<CameraFrame> V4L2_Camera::readFrame(int timeoutMs) 
+std::optional<CameraFrame> V4L2_Camera::readFrame(int timeoutMs)
 {
-    
+    // 1. 等待摄像头数据
     pollfd event{};
     event.fd = fd;
     event.events = POLLIN;
-    //  监听事件
+
     const int ready = poll(&event, 1, timeoutMs);
-    if (ready == 0 || (ready < 0 && errno == EINTR)) 
-    {
-        return std::nullopt;    //  暂时没有数据
-    }
-    if (ready < 0)              //  出错
-    {
-        throw std::system_error(errno, std::generic_category(), "poll camera");
-    }
-    if (event.revents & (POLLERR | POLLHUP | POLLNVAL))     //  摄像头断开连接
-    {
-        throw std::runtime_error("V4L2 device disconnected or stream failed");
-    }
 
-    //  有数据，开始拿到内核缓冲区，进行数据读取
-    v4l2_buffer buffer{};
-    buffer.type = captureType;
-    buffer.memory = memoryType;
-    if (control(fd, VIDIOC_DQBUF, &buffer) < 0) 
+    if (ready == 0 || (ready < 0 && errno == EINTR))
     {
-        if (errno == EAGAIN) 
-        {
-            return std::nullopt;
-        }
-        throw std::system_error(errno, std::generic_category(), "VIDIOC_DQBUF");
-    }
-    const auto &mapping = mapBuffers.at(buffer.index);
-    const bool raw = pixelFormat == PixelFormat::YUYV;
-
-    //  判断摄像头当前采集到的数据帧是否完整
-    if ((buffer.flags & V4L2_BUF_FLAG_ERROR) || !buffer.bytesused ||
-        buffer.bytesused > mapping.length ||
-        (raw && buffer.bytesused < stride * (rows - 1) + rowBytes)) 
-    {
-        enqueue(buffer.index);
-        cerr << "Dropped invalid camera frame " << buffer.sequence << '\n';
         return std::nullopt;
     }
 
-    // QBUF 后驱动可立即覆盖原内存。只复制一次，后续由调用方接管这份独立数据。
-    const auto size = raw ? rowBytes * rows : size_t(buffer.bytesused);
-    CameraFrame frame{nullptr, size, buffer.sequence};
-    try 
+    if (ready < 0)
     {
-        //  释放原指针地址，指向新地址
-        frame.data.reset(new uint8_t[size]);
-    }catch (...) 
+        throw std::system_error(
+            errno, std::generic_category(), "poll camera");
+    }
+
+    if (event.revents & (POLLERR | POLLHUP | POLLNVAL))
+    {
+        throw std::runtime_error(
+            "V4L2 device disconnected or stream failed");
+    }
+
+    if (!(event.revents & POLLIN))
+    {
+        return std::nullopt;
+    }
+
+    // 2. 初始化 V4L2 缓冲区
+    v4l2_plane planes[VIDEO_MAX_PLANES]{};
+    v4l2_buffer buffer{};
+
+    buffer.type = captureType;
+    buffer.memory = memoryType;
+
+    // 兼容多平面采集接口
+    if (isMultiPlanar())
+    {
+        buffer.m.planes = planes;
+        buffer.length = numPlanes;
+    }
+
+    // 3. 从驱动中取出已经采集完成的缓冲区
+    if (control(fd, VIDIOC_DQBUF, &buffer) < 0)
+    {
+        if (errno == EAGAIN)
+        {
+            return std::nullopt;
+        }
+
+        throw std::system_error(
+            errno, std::generic_category(), "VIDIOC_DQBUF");
+    }
+
+    // 4. 获取对应的 MMAP 缓冲区
+    const auto &mapping = mapBuffers.at(buffer.index);
+
+    // 统一单平面和多平面的数据获取方式
+    const size_t bytesUsed = isMultiPlanar()
+        ? planes[0].bytesused
+        : buffer.bytesused;
+
+    const size_t dataOffset = isMultiPlanar()
+        ? planes[0].data_offset
+        : 0;
+
+    // 5. 基础数据校验
+    if ((buffer.flags & V4L2_BUF_FLAG_ERROR) ||
+        bytesUsed > mapping.length ||
+        dataOffset >= bytesUsed)
+    {
+        enqueue(buffer.index);
+
+        std::cerr << "Dropped invalid camera frame "
+                  << buffer.sequence << '\n';
+
+        return std::nullopt;
+    }
+
+    // 实际有效数据长度
+    const size_t payloadSize = bytesUsed - dataOffset;
+
+    // 实际有效数据起始地址
+    const auto *src =
+        static_cast<const uint8_t*>(mapping.address)
+        + dataOffset;
+
+    // 6. 根据像素格式计算数据大小
+    size_t frameSize = 0;
+    size_t requiredSize = 0;
+
+    switch (pixelFormat)
+    {
+        case PixelFormat::MJPG:
+        {
+            frameSize = payloadSize;
+            requiredSize = payloadSize;
+            break;
+        }
+
+        case PixelFormat::YUYV:
+        {
+            frameSize = rowBytes * rows;
+
+            requiredSize =
+                stride * (rows - 1) + rowBytes;
+
+            break;
+        }
+
+        case PixelFormat::NV12:
+        {
+            frameSize = rowBytes * rows * 3 / 2;
+
+            requiredSize =
+                stride * rows +
+                stride * (rows / 2 - 1) +
+                rowBytes;
+
+            break;
+        }
+
+        default:
+        {
+            enqueue(buffer.index);
+
+            throw std::runtime_error(
+                "Unsupported camera pixel format");
+        }
+    }
+
+    // 7. 检查图像数据是否完整
+    if (payloadSize < requiredSize)
+    {
+        enqueue(buffer.index);
+
+        std::cerr << "Incomplete camera frame "
+                  << buffer.sequence << '\n';
+
+        return std::nullopt;
+    }
+
+    // 8. 创建独立的用户态图像缓冲区
+    CameraFrame frame{
+        nullptr,
+        frameSize,
+        buffer.sequence
+    };
+
+    try
+    {
+        frame.data.reset(new uint8_t[frameSize]);
+
+        auto *dst = frame.data.get();
+
+        // 9. 根据像素格式复制数据
+        switch (pixelFormat)
+        {
+            case PixelFormat::MJPG:
+            {
+                memcpy(dst, src, frameSize);
+                break;
+            }
+
+            case PixelFormat::YUYV:
+            {
+                if (stride == rowBytes)
+                {
+                    memcpy(dst, src, frameSize);
+                }
+                else
+                {
+                    for (size_t y = 0; y < rows; ++y)
+                    {
+                        memcpy(
+                            dst + y * rowBytes,
+                            src + y * stride,
+                            rowBytes
+                        );
+                    }
+                }
+
+                break;
+            }
+
+            case PixelFormat::NV12:
+            {
+                if (stride == rowBytes)
+                {
+                    memcpy(dst, src, frameSize);
+                }
+                else
+                {
+                    // 复制 Y 分量
+                    for (size_t y = 0; y < rows; ++y)
+                    {
+                        memcpy(
+                            dst + y * rowBytes,
+                            src + y * stride,
+                            rowBytes
+                        );
+                    }
+
+                    // 获取 UV 分量起始地址
+                    const auto *srcUV =
+                        src + stride * rows;
+
+                    auto *dstUV =
+                        dst + rowBytes * rows;
+
+                    // 复制 UV 分量
+                    for (size_t y = 0; y < rows / 2; ++y)
+                    {
+                        memcpy(
+                            dstUV + y * rowBytes,
+                            srcUV + y * stride,
+                            rowBytes
+                        );
+                    }
+                }
+
+                break;
+            }
+
+            default:
+                throw std::runtime_error(
+                    "Unsupported pixel format");
+        }
+    }
+    catch (...)
     {
         enqueue(buffer.index);
         throw;
     }
-    auto *src = static_cast<const uint8_t*>(mapping.address);
-    if (raw && stride != rowBytes) 
-    {
-        for (size_t y = 0; y < rows; ++y) 
-        {
-            memcpy(frame.data.get() + y * rowBytes, src + y * stride, rowBytes);
-        }
-    } else 
-    {
-        memcpy(frame.data.get(), src, size);
-    }
+
+    // 10. 将内核缓冲区重新交给驱动
     enqueue(buffer.index);
+
+    // 11. 返回独立的图像帧
     return frame;
 }
 

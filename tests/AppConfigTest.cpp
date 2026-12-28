@@ -10,7 +10,8 @@ int main()
     const char* args[] = {"app", "/dev/video2", "capture.h264", "0", "extra"};
     auto cfg = loadConfig(1, args);
     assert(cfg.statsEnabled);
-    assert(cfg.camera.device == "/dev/video0" && cfg.frameLimit == 300);
+    assert(cfg.camera.device == "/dev/video11" && cfg.frameLimit == 300);
+    assert(cfg.camera.format == "AUTO");
     assert(cfg.recording.path == "test.h264");
     auto file = cfg.recording.encoder(cfg.camera);
     auto net = cfg.network.encoder(cfg.camera);

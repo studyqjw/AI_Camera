@@ -25,6 +25,25 @@ AppConfig loadConfig(int argc, const char* const* argv)
         if (argc > 4 || result.ec != std::errc{} || result.ptr != end)
             throw std::invalid_argument("Usage: app [device [output.h264 [frame_count]]]");
     }
+    auto cameraValue = [](const char* key, int& value) {
+        const auto input = env(key);
+        if (input.empty()) return;
+        const auto end = input.data() + input.size();
+        const auto parsed = std::from_chars(input.data(), end, value);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || value <= 0)
+            throw std::invalid_argument(std::string("Invalid ") + key);
+    };
+    cameraValue("V1_CAMERA_WIDTH", config.camera.width);
+    cameraValue("V1_CAMERA_HEIGHT", config.camera.height);
+    cameraValue("V1_CAMERA_FPS", config.camera.fps);
+    if (config.camera.width % 2 || config.camera.height % 2)
+        throw std::invalid_argument("NV12 requires even camera dimensions");
+    const auto format = env("V1_CAMERA_FORMAT");
+    if (!format.empty()) {
+        if (format != "AUTO" && format != "NV12" && format != "YUYV")
+            throw std::invalid_argument("V1_CAMERA_FORMAT must be AUTO, NV12 or YUYV");
+        config.camera.format = format;
+    }
     config.statsEnabled = env("V1_STATS") == "1";
     config.recording.enabled = env("V1_RECORD") != "0";
     config.network.rtspUrl = env("V1_RTSP_URL");

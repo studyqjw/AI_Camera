@@ -10,6 +10,7 @@ struct CameraConfig {
     int width = 640;
     int height = 480;
     int fps = 30;
+    std::string format = "AUTO";
 };
 
 // Resolved parameters for one H.264 stream.
