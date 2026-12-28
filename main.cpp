@@ -21,19 +21,19 @@ void requestStop(int)
 int main(int argc, char** argv)
 try
 {
+    //  1.摄像头参数配置，并注册停止信号
     const auto config = loadConfig(argc, argv);
     std::signal(SIGINT, requestStop);
     std::signal(SIGTERM, requestStop);
 
-    std::unique_ptr<PipelineStats> stats;
-    std::optional<StatsReporter> reporter;
+    std::unique_ptr<PipelineStats> stats;   //  性能统计变量
+    std::optional<StatsReporter> reporter;  //  性能记录
     if (config.statsEnabled) {
         stats = std::make_unique<PipelineStats>();
         reporter.emplace(*stats);
     }
-
+    //  2.注册录像模块、AI推理模块
     VideoWriter writer(config.recording.path);
-
     ai::AiBranch inference(config.ai, stats.get());
     VideoPipeline pipeline(config, stats.get());
     if (config.recording.enabled)
