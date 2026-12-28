@@ -1,5 +1,8 @@
 #include "pipeline/VideoPipeline.hpp"
 #include "recording/VideoWriter.hpp"
+#ifdef V1_FFMPEG
+#include "recording/Mp4Writer.hpp"
+#endif
 #include "ai/AiBranch.hpp"
 #include <exception>
 #include "core/PipelineStats.hpp"
@@ -33,11 +36,22 @@ try
         reporter.emplace(*stats);
     }
     //  2.注册录像模块、AI推理模块
-    VideoWriter writer(config.recording.path);
+    std::unique_ptr<VideoOutput> writer;
+    if (config.recording.enabled) {
+        if (config.recording.mp4()) {
+#ifdef V1_FFMPEG
+            writer = std::make_unique<Mp4Writer>(config.recording, config.camera);
+#else
+            throw std::runtime_error("MP4 recording requires V1_FFMPEG=ON");
+#endif
+        } else {
+            writer = std::make_unique<VideoWriter>(config.recording.path);
+        }
+    }
     ai::AiBranch inference(config.ai, stats.get());
     VideoPipeline pipeline(config, stats.get());
-    if (config.recording.enabled)
-        pipeline.addOutput(writer);
+    if (writer)
+        pipeline.addOutput(*writer);
     inference.attach(pipeline);
 
     const bool ok = pipeline.run(config.camera.device.c_str(), config.frameLimit, stopRequested);

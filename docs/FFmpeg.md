@@ -2,9 +2,9 @@
 
 ## 工作方式
 
-原有主码流仍由 VideoWriter 保存为 .h264。V1_FFMPEG 编译开启后，只有设置 V1_RTSP_URL 或 V1_RTMP_URL 才会启动独立子码流。V1_RTSP_BIND 已移除。app 是发布端，监听端口的是独立运行的 MediaMTX。若仅要同时提供 RTSP 和 RTMP 播放，向 MediaMTX 发布一次就够了。
+主码流可由 VideoWriter 保存为 .h264，也可由 Mp4Writer 保存为 [分片 MP4](MP4.zh-CN.md)。V1_FFMPEG 编译开启后，只有设置 V1_RTSP_URL 或 V1_RTMP_URL 才会启动独立子码流。V1_RTSP_BIND 已移除。app 是发布端，监听端口的是独立运行的 MediaMTX。若仅要同时提供 RTSP 和 RTMP 播放，向 MediaMTX 发布一次就够了。
 
-默认采集 YUYV 640×480 30fps，经 RGA 转 NV12，在 YOLO 回调之前分发。网络分支直接编码原始尺寸 NV12，默认 640×480，4 Mbps，GOP 30。FFmpeg 用 libavformat 封装，不二次编码。两路发布各有队列和线程，共享编码帧，满 15 帧时清空积压并等待 IDR；失败后约 3 秒重试，等待下一 IDR。网络侧按单调时钟、无 B 帧、每次 write 一个 Annex B 访问单元处理，尾部缓存不保证全部送达。适用于当前同步 MPP 纯视频配置，不包含 AAC、MP4 或 B 帧重排。网络故障不终止本地录像。使用 IP 可减少 DNS 等待。
+默认采集 YUYV 640×480 30fps，经 RGA 转 NV12，在 YOLO 回调之前分发。网络分支直接编码原始尺寸 NV12，默认 640×480，4 Mbps，GOP 30。FFmpeg 用 libavformat 封装，不二次编码。两路发布各有队列和线程，共享编码帧，满 15 帧时清空积压并等待 IDR；失败后约 3 秒重试，等待下一 IDR。网络侧按单调时钟、无 B 帧、每次 write 一个 Annex B 访问单元处理，尾部缓存不保证全部送达。适用于当前同步 MPP 纯视频配置，网络分支不包含 AAC 或 B 帧重排。网络故障不终止本地录像。使用 IP 可减少 DNS 等待。
 
 ## 1. 同步到 Ubuntu 工程
 

@@ -54,7 +54,7 @@ ffmpeg -v error -f h264 -i "$out/local.h264" -f null -
 
 ### 启动、参数与构建
 
-- [AppConfig.hpp](../common/AppConfig.hpp) 定义默认值和两路 encoder()，[AppConfig.cpp](../common/AppConfig.cpp) 的 loadConfig 负责解析。命令为 ./app [设备 [输出文件 [帧数]]]，默认 /dev/video11、test.h264、300。同名输出会覆盖。宽高必须是正偶数，帧率为正整数。
+- [AppConfig.hpp](../common/AppConfig.hpp) 定义默认值和两路 encoder()，[AppConfig.cpp](../common/AppConfig.cpp) 的 loadConfig 负责解析。命令为 ./app [设备 [输出文件 [帧数]]]，默认 /dev/video11、test.h264、300。同名裸流会覆盖，MP4 使用独占创建。宽高必须是正偶数，帧率为正整数。
 - 采集和分支开关包括 V1_CAMERA_WIDTH、V1_CAMERA_HEIGHT、V1_CAMERA_FPS、V1_CAMERA_FORMAT（AUTO/NV12/YUYV）、V1_STATS=1、V1_RECORD=0、V1_RTSP_URL、V1_RTMP_URL、V1_AI_MODEL、V1_AI_PROBE=1、V1_AI_OVERLAY=0。模型优先于探针。线程数和结果时效目前没有环境变量入口。
 - 录像和推流的目标码率分别由 `V1_RECORD_BITRATE` 和 `V1_NETWORK_BITRATE` 设置，单位为 bit/s，默认均为 4000000。RTSP 和 RTMP 共用推流码率。`V1_RECORD_GOP` 设置录像关键帧间隔，默认 60 帧。推流关键帧间隔始终取采集帧率。
 - 例如，执行 `export V1_RECORD_BITRATE=8000000 V1_NETWORK_BITRATE=1500000 V1_RECORD_GOP=90` 后启动程序，录像目标为 8 Mbps，推流目标为 1.5 Mbps。三个变量留空时使用默认值。请填十进制正整数，带单位的值（如 `8M`）或超出 MPP 码率字段范围的值会导致启动失败，报错会指出变量名。
@@ -111,7 +111,7 @@ V1_STATS=1 ./app /dev/video11 imx415-1080p.h264 300
 1. 初始化失败沿 init → createEncoder → setupConfig → allocateBuffer → getHeader 查第一条失败日志。setupConfig 管 CBR、帧率和 GOP，getHeader 取 SPS/PPS。只调一路码率应先改对应配置，避免在公共编码器内写死。
 2. 原图正确但编码后底部绿边，查 copyFrame。源为紧密排列，目标按 horStride、verStride 布局。检查 Y 和 UV 的首地址、逐行复制、填充、同步起止和分配大小。用设备支持且需要对齐的偶数尺寸复测。若复制耗时高，先在 encode 内分开记录 copyFrame、提交和取包耗时，再评估导入硬件缓冲。保留同步和所有权约束。
 3. [RecordingBranch.cpp](../recording/RecordingBranch.cpp) 的 recordFrames 等首帧后初始化。仅尺寸不同时缩放。encode 成功可能暂时没有输出，正常结束还要 flush、发送尾包并关闭。encoded、packets 和文件可解码帧数应分别看。编码或写入已失败时避免再次提交。
-4. [VideoWriter.cpp](../recording/VideoWriter.cpp) 的 open、write、close 分别查路径权限、剩余空间和最终写回错误。OutputSession 按注册顺序同步发送，新增慢输出会拖住录像。新增相同码流的本地目标可实现 [VideoOutput](../common/VideoOutput.hpp) 并在 main 注册，保证对象活到 run 结束。要生成 MP4，需增加容器封装、时间基和收尾，单改后缀无效。
+4. [VideoWriter.cpp](../recording/VideoWriter.cpp) 的 open、write、close 分别查路径权限、剩余空间和最终写回错误。OutputSession 按注册顺序同步发送，新增慢输出会拖住录像。新增相同码流的本地目标可实现 [VideoOutput](../common/VideoOutput.hpp) 并在 main 注册，保证对象活到 run 结束。指定 .mp4 输出时使用 [Mp4Writer](../recording/Mp4Writer.cpp)。分段参数 V1_SEGMENT_SECONDS 和异常中断后的提取步骤见 [MP4 录像与恢复](MP4.zh-CN.md)。
 
 **优化判断**　30 fps 每帧约 33.3 ms。若录像持续拒帧，先比较串行的缩放、编码、写入平均耗时与帧周期，再看各项 p95 找突发抖动。不能把不同线程的分位数直接相加。写入慢可换存储做对照，编码慢可降低录像输出尺寸并计入新增缩放成本。持续吞吐不足时加队列只能延迟出现问题。
 

@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.16)
 project(V1Recorder LANGUAGES CXX)
 
 option(V1_BUILD_APP "Build the Rockchip application" ON)
-option(V1_FFMPEG "Publish MPP H.264 through FFmpeg" ON)
+option(V1_FFMPEG "Enable MP4 recording and network publishing" ON)
 option(V1_RKNN "Enable RK3588 YOLOv8 inference" OFF)
 option(BUILD_TESTING "Build hardware-independent tests" OFF)
 
@@ -41,7 +41,8 @@ if(V1_BUILD_APP)
     include("${ROOT}/cmake/Rockchip.cmake")
 
     if(V1_FFMPEG)
-        target_sources(app PRIVATE "${ROOT}/network/NetworkBranch.cpp"
+        target_sources(app PRIVATE "${ROOT}/recording/Mp4Writer.cpp"
+                                   "${ROOT}/network/NetworkBranch.cpp"
                                    "${ROOT}/network/FFmpegStreamOutput.cpp")
         include("${ROOT}/cmake/FFmpeg.cmake")
     endif()

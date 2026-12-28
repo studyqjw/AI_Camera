@@ -19,7 +19,7 @@ int main()
 {
     for (auto key : {"V1_CAMERA_WIDTH", "V1_CAMERA_HEIGHT", "V1_CAMERA_FPS", "V1_CAMERA_FORMAT",
                      "V1_RECORD_BITRATE", "V1_NETWORK_BITRATE", "V1_RECORD_GOP",
-                     "V1_RECORD_WIDTH", "V1_RECORD_HEIGHT"})
+                     "V1_RECORD_WIDTH", "V1_RECORD_HEIGHT", "V1_SEGMENT_SECONDS"})
         setOption(key, "");
     const char* args[] = {"app", "/dev/video2", "capture.h264", "0", "extra"};
     auto cfg = loadConfig(1, args);
@@ -100,6 +100,17 @@ int main()
     assert(file.width == 1920 && file.height == 1080);
     assert(net.width == 3840 && net.height == 2160);
     assert(cfg.camera.format == "NV12");
+    setOption("V1_SEGMENT_SECONDS", "60");
+    assert(invalid(3));
+    args[2] = "incident.mp4";
+    cfg = loadConfig(3, args);
+    assert(cfg.recording.mp4() && cfg.recording.segmentSeconds == 60);
+    args[2] = "incident.MP4";
+    assert(loadConfig(3, args).recording.mp4());
+    setOption("V1_SEGMENT_SECONDS", "-1");
+    assert(invalid(3));
+    setOption("V1_SEGMENT_SECONDS", "0");
+    assert(loadConfig(3, args).recording.segmentSeconds == 0);
     for (auto text : {"", "-1", "12x", "18446744073709551616"}) {
         args[3] = text;
         assert(invalid(4));

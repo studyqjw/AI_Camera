@@ -17,7 +17,7 @@ if [[ -n "${SYSROOT:-}" ]]; then extra+=("--sysroot=$SYSROOT"); fi
 ./configure --prefix="$prefix" --enable-cross-compile --arch=aarch64 --target-os=linux \
     --cross-prefix="$cross" "${extra[@]}" --disable-autodetect --disable-doc --disable-programs \
     --disable-everything --disable-avdevice --disable-avfilter --disable-swresample \
-    --disable-swscale --disable-debug --enable-network --enable-muxer=rtsp,flv,rtp \
+    --disable-swscale --disable-debug --enable-network --enable-muxer=rtsp,flv,rtp,mp4 \
     --enable-protocol=rtmp,tcp,udp,rtp --enable-parser=h264 --enable-static --disable-shared --enable-pic
 make -j"${JOBS:-$(nproc)}"
 make install

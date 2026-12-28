@@ -25,6 +25,12 @@ struct RecordingConfig {
     std::optional<Size> outputSize; // No override means no scaling.
     int bitrate = 4000000;
     int gop = 60;
+    int segmentSeconds = 0;
+    bool mp4() const {
+        const auto n = path.size();
+        return n >= 4 && path[n-4] == '.' && (path[n-3] == 'm' || path[n-3] == 'M') &&
+               (path[n-2] == 'p' || path[n-2] == 'P') && path[n-1] == '4';
+    }
 
     EncoderConfig encoder(const CameraConfig& camera) const {
         auto size = outputSize.value_or(Size{camera.width, camera.height});

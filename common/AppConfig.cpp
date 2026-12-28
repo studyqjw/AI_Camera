@@ -24,7 +24,7 @@ AppConfig loadConfig(int argc, const char* const* argv)
         const auto end = frames.data() + frames.size();
         const auto result = std::from_chars(frames.data(), end, config.frameLimit);
         if (argc > 4 || result.ec != std::errc{} || result.ptr != end)
-            throw std::invalid_argument("Usage: app [device [output.h264 [frame_count]]]");
+            throw std::invalid_argument("Usage: app [device [output.h264|output.mp4 [frame_count]]]");
     }
     auto positiveInt = [](const char* key, int& value) {
         const auto input = env(key);
@@ -64,6 +64,10 @@ AppConfig loadConfig(int argc, const char* const* argv)
     bitrate("V1_RECORD_BITRATE", config.recording.bitrate);
     bitrate("V1_NETWORK_BITRATE", config.network.bitrate);
     positiveInt("V1_RECORD_GOP", config.recording.gop);
+    if (env("V1_SEGMENT_SECONDS") != "0")
+        positiveInt("V1_SEGMENT_SECONDS", config.recording.segmentSeconds);
+    if (config.recording.segmentSeconds && !config.recording.mp4())
+        throw std::invalid_argument("V1_SEGMENT_SECONDS requires a .mp4 output");
     config.statsEnabled = env("V1_STATS") == "1";
     config.recording.enabled = env("V1_RECORD") != "0";
     config.network.rtspUrl = env("V1_RTSP_URL");
