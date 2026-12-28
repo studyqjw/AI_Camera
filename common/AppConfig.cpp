@@ -64,10 +64,26 @@ AppConfig loadConfig(int argc, const char* const* argv)
     bitrate("V1_RECORD_BITRATE", config.recording.bitrate);
     bitrate("V1_NETWORK_BITRATE", config.network.bitrate);
     positiveInt("V1_RECORD_GOP", config.recording.gop);
-    if (env("V1_SEGMENT_SECONDS") != "0")
-        positiveInt("V1_SEGMENT_SECONDS", config.recording.segmentSeconds);
-    if (config.recording.segmentSeconds && !config.recording.mp4())
-        throw std::invalid_argument("V1_SEGMENT_SECONDS requires a .mp4 output");
+    auto& rec = config.recording;
+    auto nonnegative = [&](const char* name, int& value) {
+        if (env(name) != "0") positiveInt(name, value);
+    };
+    nonnegative("V1_SEGMENT_SECONDS", rec.segmentSeconds);
+    nonnegative("V1_MAX_SEGMENTS", rec.maxSegments);
+    nonnegative("V1_MIN_FREE_MIB", rec.minFreeMiB);
+    nonnegative("V1_PRE_SECONDS", rec.preSeconds);
+    nonnegative("V1_POST_SECONDS", rec.postSeconds);
+    positiveInt("V1_PRE_BUFFER_MIB", rec.preBufferMiB);
+    const auto mode = env("V1_EVENT_MODE");
+    if (!mode.empty() && mode != "0" && mode != "1")
+        throw std::invalid_argument("V1_EVENT_MODE must be 0 or 1");
+    rec.eventMode = mode == "1";
+    if ((rec.preSeconds || rec.postSeconds) && !rec.eventMode)
+        throw std::invalid_argument("Pre/post recording requires V1_EVENT_MODE=1");
+    if (rec.maxSegments && !rec.segmentSeconds)
+        throw std::invalid_argument("V1_MAX_SEGMENTS requires V1_SEGMENT_SECONDS");
+    if ((rec.segmentSeconds || rec.minFreeMiB || rec.eventMode) && !rec.mp4())
+        throw std::invalid_argument("Segmentation, storage limits and events require a .mp4 output");
     config.statsEnabled = env("V1_STATS") == "1";
     config.recording.enabled = env("V1_RECORD") != "0";
     config.network.rtspUrl = env("V1_RTSP_URL");

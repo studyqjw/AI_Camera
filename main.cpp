@@ -15,6 +15,11 @@
 namespace {
 static_assert(std::atomic<bool>::is_always_lock_free);
 std::atomic<bool> stopRequested{false};
+std::atomic<bool> eventActive{false};
+void changeEvent(int signal)
+{
+    eventActive.store(signal == SIGUSR1, std::memory_order_relaxed);
+}
 void requestStop(int) 
 { 
     stopRequested.store(true, std::memory_order_relaxed); 
@@ -40,7 +45,12 @@ try
     if (config.recording.enabled) {
         if (config.recording.mp4()) {
 #ifdef V1_FFMPEG
-            writer = std::make_unique<Mp4Writer>(config.recording, config.camera);
+            if (config.recording.eventMode) {
+                std::signal(SIGUSR1, changeEvent);
+                std::signal(SIGUSR2, changeEvent);
+                std::cerr << "Event recording: SIGUSR1 start, SIGUSR2 end\n";
+            }
+            writer = std::make_unique<Mp4Writer>(config.recording, config.camera, &eventActive);
 #else
             throw std::runtime_error("MP4 recording requires V1_FFMPEG=ON");
 #endif

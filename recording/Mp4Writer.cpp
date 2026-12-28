@@ -33,8 +33,9 @@ bool idr(const std::vector<uint8_t>& data)
 }
 }
 
-Mp4Writer::Mp4Writer(const RecordingConfig& recording, const CameraConfig& camera)
-    : recording(recording), video(recording.encoder(camera)) {}
+Mp4Writer::Mp4Writer(const RecordingConfig& recording, const CameraConfig& camera,
+                     const std::atomic<bool>* eventActive)
+    : recording(recording), video(recording.encoder(camera)), eventActive(eventActive) {}
 
 bool Mp4Writer::fail(const char* operation, int error) noexcept
 {
@@ -48,16 +49,19 @@ bool Mp4Writer::fail(const char* operation, int error) noexcept
 bool Mp4Writer::open(const std::vector<uint8_t>& bytes)
 {
     if (directory >= 0 || bytes.empty() || bytes.size() > INT_MAX - AV_INPUT_BUFFER_PADDING_SIZE ||
-        !recording.mp4() || video.fps <= 0)
+        !recording.mp4() || video.fps <= 0 || (recording.eventMode && !eventActive))
         return false;
     header = bytes;
+    path = recording.path;
     failed = false;
     index = 0;
+    history.clear();
+    cachedFrames = cachedBytes = remaining = 0;
     const auto slash = recording.path.rfind('/');
     auto parent = slash == std::string::npos ? "." : recording.path.substr(0, slash + 1);
     directory = ::open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (directory < 0) return fail("open directory", AVERROR(errno));
-    if (begin()) return true;
+    if (manageStorage(StorageCheck::Numbering) && (recording.eventMode || begin())) return true;
     close();
     return false;
 }
@@ -66,24 +70,28 @@ bool Mp4Writer::begin()
 {
     frames = 0;
     // 分段模式跳过此前正常结束或中断的同名文件。单文件模式拒绝覆盖。
+    const bool numbered = recording.segmentSeconds || recording.eventMode;
     for (;;) {
         path = recording.path;
-        if (recording.segmentSeconds) {
+        if (numbered) {
+            if (index == INT64_MAX) return fail("segment number", AVERROR(EOVERFLOW));
             char suffix[40];
             std::snprintf(suffix, sizeof suffix, "-%06lld.mp4", (long long)++index);
             path.replace(path.size() - 4, 4, suffix);
         }
         partial = path + ".part";
         if (::access(path.c_str(), F_OK) == 0) {
-            if (recording.segmentSeconds) continue;
+            if (numbered) continue;
             return fail("already exists", AVERROR(EEXIST));
         }
         if (errno != ENOENT) return fail("check path", AVERROR(errno));
+        if (recording.minFreeMiB && !manageStorage(StorageCheck::FreeSpace)) return false;
         fd = ::open(partial.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
         if (fd >= 0) break;
-        if (errno != EEXIST || !recording.segmentSeconds) return fail("create", AVERROR(errno));
+        if (errno != EEXIST || !numbered) return fail("create", AVERROR(errno));
     }
 
+    if (!markSegment()) return false;
     int rc = avformat_alloc_output_context2(&mux, nullptr, "mp4", nullptr);
     if (rc < 0) return fail("allocate muxer", rc);
     constexpr int capacity = 65536;
@@ -127,16 +135,60 @@ bool Mp4Writer::checkpoint()
     return true;
 }
 
+// 按完整 GOP 淘汰，确保回放从 IDR 开始。容量不足时丢弃超大的 GOP。
+void Mp4Writer::remember(const std::vector<uint8_t>& bytes, bool key)
+{
+    if (!recording.preSeconds) return;
+    if (key) history.emplace_back();
+    if (history.empty()) return;
+    history.back().push_back(bytes);
+    cachedBytes += bytes.size();
+    ++cachedFrames;
+    const auto limit = int64_t(recording.preSeconds) * video.fps;
+    while (!history.empty() &&
+           (cachedBytes > int64_t(recording.preBufferMiB) * 1048576 ||
+            cachedFrames - int64_t(history.front().size()) >= limit)) {
+        for (const auto& packet : history.front()) cachedBytes -= packet.size();
+        cachedFrames -= history.front().size();
+        history.pop_front();
+    }
+}
+
 bool Mp4Writer::write(const std::vector<uint8_t>& bytes)
 {
-    if (failed || !mux) return false;
+    if (failed || directory < 0) return false;
     if (bytes.empty()) return true;
     if (bytes.size() > INT_MAX) return fail("packet size", AVERROR(EINVAL));
     const bool key = idr(bytes);
+    if (!recording.eventMode) return append(bytes, key);
+    const bool active = eventActive->load(std::memory_order_relaxed);
+    if (active) remaining = int64_t(recording.postSeconds) * video.fps;
+    if (!active && !remaining) {
+        if (mux && !finish()) return false;
+        remember(bytes, key);
+        return true;
+    }
+    if (!active) --remaining;
+    if (!mux) {
+        if (history.empty() && !key) return true;
+        if (!begin()) return false;
+        for (const auto& gop : history)
+            for (const auto& packet : gop)
+                if (!append(packet, &packet == &gop.front())) return false;
+        history.clear();
+        cachedFrames = cachedBytes = 0;
+    }
+    if (!append(bytes, key)) return false;
+    return active || remaining || finish();
+}
+
+bool Mp4Writer::append(const std::vector<uint8_t>& bytes, bool key)
+{
     if (!frames && !key) return fail("expected first IDR", AVERROR_INVALIDDATA);
     if (key && recording.segmentSeconds && frames >= int64_t(recording.segmentSeconds) * video.fps) {
         if (!finish() || !begin()) return false;
-    }
+    } else if (key && frames && recording.minFreeMiB &&
+               !manageStorage(StorageCheck::FreeSpace)) return false;
     AVPacket packet{};
     packet.data = const_cast<uint8_t*>(bytes.data());
     packet.size = int(bytes.size());
@@ -174,6 +226,7 @@ bool Mp4Writer::finish() noexcept
             else if (renameat2(AT_FDCWD, partial.c_str(), AT_FDCWD, path.c_str(), RENAME_NOREPLACE))
                 fail("publish", AVERROR(errno));
             else if (fsync(directory)) fail("sync directory", AVERROR(errno));
+            else if (recording.maxSegments) manageStorage(StorageCheck::Retention);
         }
     }
     return !failed;

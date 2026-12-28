@@ -26,6 +26,11 @@ struct RecordingConfig {
     int bitrate = 4000000;
     int gop = 60;
     int segmentSeconds = 0;
+    int maxSegments = 0;
+    int minFreeMiB = 0;
+    bool eventMode = false;
+    int preSeconds = 0, postSeconds = 0;
+    int preBufferMiB = 64;
     bool mp4() const {
         const auto n = path.size();
         return n >= 4 && path[n-4] == '.' && (path[n-3] == 'm' || path[n-3] == 'M') &&

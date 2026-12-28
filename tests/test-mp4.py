@@ -27,13 +27,26 @@ with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
     binary = work / "test"
     subprocess.run(["g++", "-std=c++17", "-I.", "-I", prefix / "include",
-                    "tests/Mp4WriterTest.cpp", "recording/Mp4Writer.cpp",
+                    "tests/Mp4WriterTest.cpp", "recording/Mp4Writer.cpp", "recording/SegmentStorage.cpp",
                     "-L", prefix / "lib", "-lavformat", "-lavcodec", "-lavutil",
-                    "-pthread", "-lm", "-ldl", "-o", binary], cwd=root, check=True)
+                    "-pthread", "-lm", "-ldl", "-Wl,--wrap=fstatvfs", "-o", binary], cwd=root, check=True)
     result = subprocess.run([binary, sample], cwd=work)
     assert result.returncode == -signal.SIGKILL
     verify(work / "clip-000001.mp4", 60)
     verify(work / "clip-000002.mp4", 35)
+    assert (work / "loop-000001.mp4").read_text() == "untagged"
+    assert (work / "loop-000002.mp4.part").read_text() == "partial"
+    assert not (work / "loop-000003.mp4").exists()
+    assert not (work / "loop-000004.mp4").exists()
+    verify(work / "loop-000005.mp4", 5)
+    verify(work / "loop-000006.mp4", 15)
+    assert not (work / "loop-000007.mp4.part").exists()
+    assert not (work / "pressure-000001.mp4").exists()
+    verify(work / "pressure-000002.mp4", 5)
+    verify(work / "pressure-000003.mp4", 10)
+    # IDR at 30, trigger at 65, retrigger at 85, post-roll ends at 115.
+    verify(work / "event-000001.mp4", 85)
+    assert not (work / "event-000002.mp4").exists()
     assert not (work / "interrupted.mp4").exists()
     part = work / "interrupted.mp4.part"
     verify(part, 60)

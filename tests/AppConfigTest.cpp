@@ -19,7 +19,9 @@ int main()
 {
     for (auto key : {"V1_CAMERA_WIDTH", "V1_CAMERA_HEIGHT", "V1_CAMERA_FPS", "V1_CAMERA_FORMAT",
                      "V1_RECORD_BITRATE", "V1_NETWORK_BITRATE", "V1_RECORD_GOP",
-                     "V1_RECORD_WIDTH", "V1_RECORD_HEIGHT", "V1_SEGMENT_SECONDS"})
+                     "V1_RECORD_WIDTH", "V1_RECORD_HEIGHT", "V1_SEGMENT_SECONDS",
+                     "V1_MAX_SEGMENTS", "V1_MIN_FREE_MIB", "V1_EVENT_MODE",
+                     "V1_PRE_SECONDS", "V1_POST_SECONDS", "V1_PRE_BUFFER_MIB"})
         setOption(key, "");
     const char* args[] = {"app", "/dev/video2", "capture.h264", "0", "extra"};
     auto cfg = loadConfig(1, args);
@@ -111,6 +113,17 @@ int main()
     assert(invalid(3));
     setOption("V1_SEGMENT_SECONDS", "0");
     assert(loadConfig(3, args).recording.segmentSeconds == 0);
+    setOption("V1_MAX_SEGMENTS", "5");
+    assert(invalid(3));
+    setOption("V1_SEGMENT_SECONDS", "10");
+    setOption("V1_MIN_FREE_MIB", "128");
+    setOption("V1_PRE_SECONDS", "3");
+    assert(invalid(3));
+    setOption("V1_EVENT_MODE", "1");
+    setOption("V1_POST_SECONDS", "4");
+    cfg = loadConfig(3, args);
+    assert(cfg.recording.maxSegments == 5 && cfg.recording.minFreeMiB == 128);
+    assert(cfg.recording.eventMode && cfg.recording.preSeconds == 3 && cfg.recording.postSeconds == 4);
     for (auto text : {"", "-1", "12x", "18446744073709551616"}) {
         args[3] = text;
         assert(invalid(4));

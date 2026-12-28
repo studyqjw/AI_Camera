@@ -5,6 +5,22 @@
 #include <cassert>
 #include <csignal>
 #include <fstream>
+#include <sys/statvfs.h>
+
+// 模拟空间紧张，删除一段后恢复正常，不占用主机剩余空间。
+static int pressure = 0;
+extern "C" int __real_fstatvfs(int, struct statvfs*);
+extern "C" int __wrap_fstatvfs(int fd, struct statvfs* stats)
+{
+    int rc = __real_fstatvfs(fd, stats);
+    if (!rc && pressure) {
+        stats->f_frsize = 4096;
+        stats->f_blocks = 4096;
+        stats->f_bavail = pressure == 1 ? 255 : 0;
+        pressure = 0;
+    }
+    return rc;
+}
 
 // 输入为带 AUD 的 320x240 Annex B 单 GOP 样片，30 帧，无 B 帧。
 int main(int argc, char** argv)
@@ -46,6 +62,55 @@ int main(int argc, char** argv)
     Mp4Writer segmented(cfg, camera);
     send(segmented, 95);
     assert(segmented.close());
+    {
+        auto loop = cfg;
+        loop.path = "loop.mp4";
+        loop.maxSegments = 2;
+        loop.segmentSeconds = 1;
+        std::ofstream("loop-000001.mp4") << "untagged";
+        std::ofstream("loop-000002.mp4.part") << "partial";
+        Mp4Writer first(loop, camera);
+        send(first, 65);
+        assert(first.close());
+        Mp4Writer restart(loop, camera);
+        send(restart, 15);
+        assert(restart.close());
+        auto low = loop;
+        low.minFreeMiB = 2147483647;
+        Mp4Writer noSpace(low, camera);
+        assert(!noSpace.open(header));
+        assert(!noSpace.close());
+        loop.path = "pressure.mp4";
+        loop.maxSegments = 10;
+        loop.minFreeMiB = 1;
+        Mp4Writer initial(loop, camera);
+        send(initial, 35);
+        assert(initial.close());
+        pressure = 2;
+        Mp4Writer insufficient(loop, camera);
+        assert(!insufficient.open(header));
+        assert(std::ifstream("pressure-000001.mp4").good());
+        pressure = 1;
+        Mp4Writer reclaim(loop, camera);
+        send(reclaim, 10);
+        assert(reclaim.close());
+    }
+    {
+        auto event = cfg;
+        event.path = "event.mp4";
+        event.segmentSeconds = 0;
+        event.eventMode = true;
+        event.preSeconds = event.postSeconds = 1;
+        std::atomic<bool> active{false};
+        Mp4Writer writer(event, camera, &active);
+        assert(writer.open(header));
+        for (int n = 0; n < 130; ++n) {
+            active = (n >= 65 && n < 75) || (n >= 85 && n < 90);
+            int i = n % 30;
+            assert(writer.write({bytes.begin()+offsets[i], bytes.begin()+offsets[i+1]}));
+        }
+        assert(writer.close());
+    }
     cfg.segmentSeconds = 0;
     cfg.path = "clip-000001.mp4";
     Mp4Writer conflict(cfg, camera);

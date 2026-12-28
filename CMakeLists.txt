@@ -42,6 +42,7 @@ if(V1_BUILD_APP)
 
     if(V1_FFMPEG)
         target_sources(app PRIVATE "${ROOT}/recording/Mp4Writer.cpp"
+                                   "${ROOT}/recording/SegmentStorage.cpp"
                                    "${ROOT}/network/NetworkBranch.cpp"
                                    "${ROOT}/network/FFmpegStreamOutput.cpp")
         include("${ROOT}/cmake/FFmpeg.cmake")
