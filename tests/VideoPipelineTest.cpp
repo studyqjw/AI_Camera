@@ -39,7 +39,8 @@ std::optional<CameraFrame> V4L2_Camera::readFrame(int)
 {
     std::this_thread::sleep_for(1ms);
     if (pixelFormat == PixelFormat::NV12) {
-        CameraFrame frame{std::make_unique<uint8_t[]>(6), 6, static_cast<uint32_t>(++rows)};
+        assert(captureBuffer);
+        CameraFrame frame{captureBuffer->take(6), 6, static_cast<uint32_t>(++rows)};
         frame.data[0] = uint8_t(frame.sequence);
         frame.data[5] = 177;
         return frame;

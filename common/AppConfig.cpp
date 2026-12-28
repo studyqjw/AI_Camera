@@ -39,6 +39,16 @@ AppConfig loadConfig(int argc, const char* const* argv)
     positiveInt("V1_CAMERA_FPS", config.camera.fps);
     if (config.camera.width % 2 || config.camera.height % 2)
         throw std::invalid_argument("NV12 requires even camera dimensions");
+    RecordingConfig::Size output{};
+    positiveInt("V1_RECORD_WIDTH", output.width);
+    positiveInt("V1_RECORD_HEIGHT", output.height);
+    if (output.width || output.height) {
+        if (!output.width || !output.height || output.width % 2 || output.height % 2 ||
+            output.width > config.camera.width || output.height > config.camera.height)
+            throw std::invalid_argument("Set V1_RECORD_WIDTH and V1_RECORD_HEIGHT together "
+                                        "to positive even dimensions within the capture size");
+        config.recording.outputSize = output;
+    }
     const auto format = env("V1_CAMERA_FORMAT");
     if (!format.empty()) {
         if (format != "AUTO" && format != "NV12" && format != "YUYV")

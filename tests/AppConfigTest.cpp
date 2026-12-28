@@ -18,7 +18,8 @@ static void setOption(const char* key, const char* value)
 int main()
 {
     for (auto key : {"V1_CAMERA_WIDTH", "V1_CAMERA_HEIGHT", "V1_CAMERA_FPS", "V1_CAMERA_FORMAT",
-                     "V1_RECORD_BITRATE", "V1_NETWORK_BITRATE", "V1_RECORD_GOP"})
+                     "V1_RECORD_BITRATE", "V1_NETWORK_BITRATE", "V1_RECORD_GOP",
+                     "V1_RECORD_WIDTH", "V1_RECORD_HEIGHT"})
         setOption(key, "");
     const char* args[] = {"app", "/dev/video2", "capture.h264", "0", "extra"};
     auto cfg = loadConfig(1, args);
@@ -83,6 +84,22 @@ int main()
     }
     setOption("V1_NETWORK_BITRATE", "");
     assert(!invalid(1));
+    setOption("V1_CAMERA_WIDTH", "3840");
+    setOption("V1_CAMERA_HEIGHT", "2160");
+    setOption("V1_CAMERA_FORMAT", "NV12");
+    setOption("V1_RECORD_WIDTH", "1920");
+    assert(invalid(1));
+    for (auto height : {"1079", "2162", "0"}) {
+        setOption("V1_RECORD_HEIGHT", height);
+        assert(invalid(1));
+    }
+    setOption("V1_RECORD_HEIGHT", "1080");
+    cfg = loadConfig(1, args);
+    file = cfg.recording.encoder(cfg.camera);
+    net = cfg.network.encoder(cfg.camera);
+    assert(file.width == 1920 && file.height == 1080);
+    assert(net.width == 3840 && net.height == 2160);
+    assert(cfg.camera.format == "NV12");
     for (auto text : {"", "-1", "12x", "18446744073709551616"}) {
         args[3] = text;
         assert(invalid(4));

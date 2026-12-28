@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "common/CameraFrame.hpp"
+#include "camera/CaptureBuffer.hpp"
 #include "common/AppConfig.hpp"
 
 enum class PixelFormat{
@@ -40,6 +41,7 @@ class V4L2_Camera : public Camera{
     public:
         PixelFormat get_format() const override;
         std::optional<CameraFrame> readFrame(int timeoutMs) override;
+        void setCaptureBuffer(CaptureBuffer& buffer) { captureBuffer = &buffer; }
 
     private:
         struct Mapping {
@@ -48,6 +50,7 @@ class V4L2_Camera : public Camera{
         };
 
         int fd = -1;
+        CaptureBuffer* captureBuffer = nullptr; // Owned by the pipeline run.
         bool streaming = false;
         PixelFormat pixelFormat;        //  图像格式
 

@@ -1,5 +1,6 @@
 #pragma once
 #include "common/AppConfig.hpp"
+#include "camera/CaptureBuffer.hpp"
 #include "common/VideoOutput.hpp"
 #include "core/FrameQueues.hpp"
 #include "core/FramePool.hpp"
@@ -33,6 +34,7 @@ private:
     struct RunState
     {
         bool nativeNV12 = false; // Published by the first queue push.
+        CaptureBuffer captureBuffer;
         RawFrameQueue queue;                   //  保存摄像头采集的 NV12 或 YUYV 图像
         std::atomic<bool> done{false};   //  结束标志
         std::exception_ptr captureError;   //  线程抛出的异常

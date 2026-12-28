@@ -234,7 +234,7 @@ void V4L2_Camera::config(const CameraConfig &video, bool automatic)
 
             if ((actualWidth & 1) ||
                 stride < rowBytes ||
-                sizeImage < size_t(stride) * rows)
+                stride > sizeImage / rows)
             {
                 throw std::runtime_error( "Invalid YUYV layout");
             }
@@ -248,7 +248,7 @@ void V4L2_Camera::config(const CameraConfig &video, bool automatic)
             if ((actualWidth & 1) ||
                 (actualHeight & 1) ||
                 stride < rowBytes ||
-                sizeImage < size_t(stride) * rows * 3 / 2)
+                stride > sizeImage / (rows + rows / 2))
             {
                 throw std::runtime_error( "Invalid NV12 layout");
             }
@@ -268,6 +268,9 @@ void V4L2_Camera::config(const CameraConfig &video, bool automatic)
             break;
         }
     }
+
+    std::cerr << "Capture layout: rowBytes=" << rowBytes << " stride=" << stride
+              << " sizeimage=" << sizeImage << '\n';
 
     // 7. 设置帧率
     v4l2_streamparm params{};
@@ -473,49 +476,11 @@ std::optional<CameraFrame> V4L2_Camera::readFrame(int timeoutMs)
         static_cast<const uint8_t*>(mapping.address)
         + dataOffset;
 
-    // 6. 根据像素格式计算数据大小
-    size_t frameSize = 0;
-    size_t requiredSize = 0;
-
-    switch (pixelFormat)
-    {
-        case PixelFormat::MJPG:
-        {
-            frameSize = payloadSize;
-            requiredSize = payloadSize;
-            break;
-        }
-
-        case PixelFormat::YUYV:
-        {
-            frameSize = rowBytes * rows;
-
-            requiredSize =
-                stride * (rows - 1) + rowBytes;
-
-            break;
-        }
-
-        case PixelFormat::NV12:
-        {
-            frameSize = rowBytes * rows * 3 / 2;
-
-            requiredSize =
-                stride * rows +
-                stride * (rows / 2 - 1) +
-                rowBytes;
-
-            break;
-        }
-
-        default:
-        {
-            enqueue(buffer.index);
-
-            throw std::runtime_error(
-                "Unsupported camera pixel format");
-        }
-    }
+    // 单平面 NV12 的 Y 和 UV 使用相同行跨度，最后一行不要求尾部填充。
+    const size_t lines = pixelFormat == PixelFormat::NV12 ? rows + rows / 2 : rows;
+    const bool compressed = pixelFormat == PixelFormat::MJPG;
+    const size_t frameSize = compressed ? payloadSize : rowBytes * lines;
+    const size_t requiredSize = compressed ? payloadSize : captureBytes(rowBytes, stride, lines);
 
     // 7. 检查图像数据是否完整
     if (payloadSize < requiredSize)
@@ -537,83 +502,15 @@ std::optional<CameraFrame> V4L2_Camera::readFrame(int timeoutMs)
 
     try
     {
-        frame.data.reset(new uint8_t[frameSize]);
+        if (captureBuffer)
+            frame.data = captureBuffer->take(frameSize);
+        else
+            frame.data.reset(new uint8_t[frameSize]);
 
-        auto *dst = frame.data.get();
-
-        // 9. 根据像素格式复制数据
-        switch (pixelFormat)
-        {
-            case PixelFormat::MJPG:
-            {
-                memcpy(dst, src, frameSize);
-                break;
-            }
-
-            case PixelFormat::YUYV:
-            {
-                if (stride == rowBytes)
-                {
-                    memcpy(dst, src, frameSize);
-                }
-                else
-                {
-                    for (size_t y = 0; y < rows; ++y)
-                    {
-                        memcpy(
-                            dst + y * rowBytes,
-                            src + y * stride,
-                            rowBytes
-                        );
-                    }
-                }
-
-                break;
-            }
-
-            case PixelFormat::NV12:
-            {
-                if (stride == rowBytes)
-                {
-                    memcpy(dst, src, frameSize);
-                }
-                else
-                {
-                    // 复制 Y 分量
-                    for (size_t y = 0; y < rows; ++y)
-                    {
-                        memcpy(
-                            dst + y * rowBytes,
-                            src + y * stride,
-                            rowBytes
-                        );
-                    }
-
-                    // 获取 UV 分量起始地址
-                    const auto *srcUV =
-                        src + stride * rows;
-
-                    auto *dstUV =
-                        dst + rowBytes * rows;
-
-                    // 复制 UV 分量
-                    for (size_t y = 0; y < rows / 2; ++y)
-                    {
-                        memcpy(
-                            dstUV + y * rowBytes,
-                            srcUV + y * stride,
-                            rowBytes
-                        );
-                    }
-                }
-
-                break;
-            }
-
-            default:
-                throw std::runtime_error(
-                    "Unsupported pixel format");
-        }
+        if (compressed)
+            memcpy(frame.data.get(), src, frameSize);
+        else
+            packCaptureRows(frame.data.get(), src, rowBytes, stride, lines);
     }
     catch (...)
     {

@@ -95,6 +95,7 @@ void VideoPipeline::captureLoop(RunState& state, const char* device,
     {
         V4L2_Camera camera(device, config.camera.format, config.camera);
         state.nativeNV12 = camera.get_format() == PixelFormat::NV12;
+        camera.setCaptureBuffer(state.captureBuffer);
         using Clock = std::chrono::steady_clock;
         auto lastFrame = Clock::now();
         while (!state.done && !stopRequested)
@@ -157,6 +158,7 @@ bool VideoPipeline::processLoop(RunState& state, uint64_t limit, RecordingBranch
         auto frame = pool.acquire();
         if (!frame)
         {
+            state.captureBuffer.recycle(std::move(*raw));
             ++exhausted;
             continue;
         }
@@ -175,6 +177,8 @@ bool VideoPipeline::processLoop(RunState& state, uint64_t limit, RecordingBranch
             if (stats) stats->rga.frames.add();
         }
 
+        // NV12 归还交换出的池缓冲，YUYV 归还已完成转换的源缓冲。
+        state.captureBuffer.recycle(std::move(*raw));
         //  4.将可写帧转换为共享只读帧（只是从shared_ptr<CameraFrame> 转为shared_ptr<const CameraFrame>）
         SharedFrame shared = std::move(frame);
         auto outputFrame = overlay ? overlay(pool, shared, config.camera) : shared;
