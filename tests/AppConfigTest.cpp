@@ -21,7 +21,9 @@ int main()
                      "V1_RECORD_BITRATE", "V1_NETWORK_BITRATE", "V1_RECORD_GOP",
                      "V1_RECORD_WIDTH", "V1_RECORD_HEIGHT", "V1_SEGMENT_SECONDS",
                      "V1_MAX_SEGMENTS", "V1_MIN_FREE_MIB", "V1_EVENT_MODE",
-                     "V1_PRE_SECONDS", "V1_POST_SECONDS", "V1_PRE_BUFFER_MIB"})
+                     "V1_PRE_SECONDS", "V1_POST_SECONDS", "V1_PRE_BUFFER_MIB",
+                     "V1_AUDIO_DEVICE", "V1_AUDIO_BITRATE", "V1_OSD", "V1_OSD_ID",
+                     "V1_OSD_GPS", "V1_OSD_TEXT"})
         setOption(key, "");
     const char* args[] = {"app", "/dev/video2", "capture.h264", "0", "extra"};
     auto cfg = loadConfig(1, args);
@@ -124,6 +126,15 @@ int main()
     cfg = loadConfig(3, args);
     assert(cfg.recording.maxSegments == 5 && cfg.recording.minFreeMiB == 128);
     assert(cfg.recording.eventMode && cfg.recording.preSeconds == 3 && cfg.recording.postSeconds == 4);
+    setOption("V1_AUDIO_DEVICE", "plughw:0,0");
+    setOption("V1_AUDIO_BITRATE", "1");
+    assert(invalid(3));
+    setOption("V1_AUDIO_BITRATE", "128000");
+    setOption("V1_OSD", "1");
+    setOption("V1_OSD_ID", "RK-01");
+    cfg = loadConfig(3, args);
+    assert(cfg.recording.audioDevice == "plughw:0,0" && cfg.recording.audioBitrate == 128000);
+    assert(cfg.recording.osd && cfg.recording.deviceId == "RK-01");
     for (auto text : {"", "-1", "12x", "18446744073709551616"}) {
         args[3] = text;
         assert(invalid(4));

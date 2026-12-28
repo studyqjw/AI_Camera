@@ -1,4 +1,4 @@
-foreach(test CaptureBufferTest PipelineStatsTest AppConfigTest BoundedQueueTest NetworkBranchTest DflTest YoloTest FramePoolTest InferencePoolTest VideoPipelineTest)
+foreach(test OsdTest CaptureBufferTest PipelineStatsTest AppConfigTest BoundedQueueTest NetworkBranchTest DflTest YoloTest FramePoolTest InferencePoolTest VideoPipelineTest)
     add_executable(${test} "${test}.cpp")
     target_link_libraries(${test} PRIVATE detection)
     target_include_directories(${test} PRIVATE "${MPP_INCLUDE}")

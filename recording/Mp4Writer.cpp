@@ -4,6 +4,7 @@ extern "C" {
 #include <libavutil/opt.h>
 }
 #include <cerrno>
+#include <chrono>
 #include <climits>
 #include <cstdio>
 #include <cstring>
@@ -57,6 +58,8 @@ bool Mp4Writer::open(const std::vector<uint8_t>& bytes)
     index = 0;
     history.clear();
     cachedFrames = cachedBytes = remaining = 0;
+    if (!recording.audioDevice.empty())
+        audio = std::make_unique<AudioTrack>(recording, video);
     const auto slash = recording.path.rfind('/');
     auto parent = slash == std::string::npos ? "." : recording.path.substr(0, slash + 1);
     directory = ::open(parent.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -105,7 +108,7 @@ bool Mp4Writer::begin()
     mux->flags |= AVFMT_FLAG_CUSTOM_IO;
     auto stream = avformat_new_stream(mux, nullptr);
     if (!stream) return fail("stream", AVERROR(ENOMEM));
-    stream->time_base = {1, video.fps};
+    stream->time_base = {1, audio ? 1000000 : video.fps};
     stream->avg_frame_rate = {video.fps, 1};
     auto p = stream->codecpar;
     p->codec_type = AVMEDIA_TYPE_VIDEO;
@@ -116,6 +119,10 @@ bool Mp4Writer::begin()
     if (!p->extradata) return fail("SPS/PPS", AVERROR(ENOMEM));
     std::memcpy(p->extradata, header.data(), header.size());
     p->extradata_size = int(header.size());
+    if (audio) {
+        rc = audio->begin(mux);
+        if (rc < 0) return fail("AAC setup", rc);
+    }
 
     rc = av_opt_set(mux->priv_data, "movflags", "empty_moov+frag_keyframe+default_base_moof", 0);
     if (rc < 0) return fail("fragment options", rc);
@@ -136,19 +143,19 @@ bool Mp4Writer::checkpoint()
 }
 
 // 按完整 GOP 淘汰，确保回放从 IDR 开始。容量不足时丢弃超大的 GOP。
-void Mp4Writer::remember(const std::vector<uint8_t>& bytes, bool key)
+void Mp4Writer::remember(const std::vector<uint8_t>& bytes, bool key, int64_t capturedUs)
 {
     if (!recording.preSeconds) return;
     if (key) history.emplace_back();
     if (history.empty()) return;
-    history.back().push_back(bytes);
+    history.back().push_back({bytes, capturedUs});
     cachedBytes += bytes.size();
     ++cachedFrames;
     const auto limit = int64_t(recording.preSeconds) * video.fps;
     while (!history.empty() &&
            (cachedBytes > int64_t(recording.preBufferMiB) * 1048576 ||
             cachedFrames - int64_t(history.front().size()) >= limit)) {
-        for (const auto& packet : history.front()) cachedBytes -= packet.size();
+        for (const auto& packet : history.front()) cachedBytes -= packet.bytes.size();
         cachedFrames -= history.front().size();
         history.pop_front();
     }
@@ -156,16 +163,24 @@ void Mp4Writer::remember(const std::vector<uint8_t>& bytes, bool key)
 
 bool Mp4Writer::write(const std::vector<uint8_t>& bytes)
 {
+    return writeAt(bytes, 0);
+}
+
+bool Mp4Writer::writeAt(const std::vector<uint8_t>& bytes, int64_t capturedUs)
+{
     if (failed || directory < 0) return false;
+    if (audio && !audio->healthy()) return fail("ALSA capture", AVERROR(EIO));
+    if (!capturedUs) capturedUs = std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
     if (bytes.empty()) return true;
     if (bytes.size() > INT_MAX) return fail("packet size", AVERROR(EINVAL));
     const bool key = idr(bytes);
-    if (!recording.eventMode) return append(bytes, key);
+    if (!recording.eventMode) return append(bytes, key, capturedUs);
     const bool active = eventActive->load(std::memory_order_relaxed);
     if (active) remaining = int64_t(recording.postSeconds) * video.fps;
     if (!active && !remaining) {
         if (mux && !finish()) return false;
-        remember(bytes, key);
+        remember(bytes, key, capturedUs);
         return true;
     }
     if (!active) --remaining;
@@ -174,15 +189,15 @@ bool Mp4Writer::write(const std::vector<uint8_t>& bytes)
         if (!begin()) return false;
         for (const auto& gop : history)
             for (const auto& packet : gop)
-                if (!append(packet, &packet == &gop.front())) return false;
+                if (!append(packet.bytes, &packet == &gop.front(), packet.capturedUs)) return false;
         history.clear();
         cachedFrames = cachedBytes = 0;
     }
-    if (!append(bytes, key)) return false;
+    if (!append(bytes, key, capturedUs)) return false;
     return active || remaining || finish();
 }
 
-bool Mp4Writer::append(const std::vector<uint8_t>& bytes, bool key)
+bool Mp4Writer::append(const std::vector<uint8_t>& bytes, bool key, int64_t capturedUs)
 {
     if (!frames && !key) return fail("expected first IDR", AVERROR_INVALIDDATA);
     if (key && recording.segmentSeconds && frames >= int64_t(recording.segmentSeconds) * video.fps) {
@@ -195,7 +210,17 @@ bool Mp4Writer::append(const std::vector<uint8_t>& bytes, bool key)
     packet.pts = packet.dts = frames;
     packet.duration = 1;
     if (key) packet.flags = AV_PKT_FLAG_KEY;
-    av_packet_rescale_ts(&packet, {1, video.fps}, mux->streams[0]->time_base);
+    if (audio) {
+        if (!frames) originUs = capturedUs;
+        elapsedUs = frames ? std::max<int64_t>(elapsedUs + 1, capturedUs - originUs) : 0;
+        packet.pts = packet.dts = elapsedUs;
+        packet.duration = 1000000 / video.fps;
+        av_packet_rescale_ts(&packet, {1, 1000000}, mux->streams[0]->time_base);
+        int status = audio->advance(originUs, elapsedUs, false);
+        if (status < 0) return fail("AAC write", status);
+    } else {
+        av_packet_rescale_ts(&packet, {1, video.fps}, mux->streams[0]->time_base);
+    }
     int rc = av_write_frame(mux, &packet);
     if (rc < 0) return fail("packet", rc);
     ++frames;
@@ -206,6 +231,10 @@ bool Mp4Writer::append(const std::vector<uint8_t>& bytes, bool key)
 bool Mp4Writer::finish() noexcept
 {
     if (mux) {
+        if (!failed && frames && audio) {
+            int rc = audio->advance(originUs, elapsedUs + 1000000 / video.fps, true);
+            if (rc < 0) fail("AAC flush", rc);
+        }
         if (!failed && frames) {
             int rc = av_write_trailer(mux);
             if (rc < 0) fail("trailer", rc);
@@ -235,6 +264,7 @@ bool Mp4Writer::finish() noexcept
 bool Mp4Writer::close() noexcept
 {
     finish();
+    audio.reset();
     if (directory >= 0) {
         if (::close(directory)) fail("close directory", AVERROR(errno));
         directory = -1;

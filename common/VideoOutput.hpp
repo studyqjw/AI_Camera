@@ -9,5 +9,6 @@ public:
     virtual ~VideoOutput() = default;
     virtual bool open(const std::vector<uint8_t>& header) = 0;
     virtual bool write(const std::vector<uint8_t>& bytes) = 0;
+    virtual bool writeAt(const std::vector<uint8_t>& bytes, int64_t) { return write(bytes); }
     virtual bool close() noexcept = 0;
 };

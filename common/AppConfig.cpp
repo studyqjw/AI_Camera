@@ -65,6 +65,23 @@ AppConfig loadConfig(int argc, const char* const* argv)
     bitrate("V1_NETWORK_BITRATE", config.network.bitrate);
     positiveInt("V1_RECORD_GOP", config.recording.gop);
     auto& rec = config.recording;
+    rec.audioDevice = env("V1_AUDIO_DEVICE");
+    positiveInt("V1_AUDIO_BITRATE", rec.audioBitrate);
+    if (rec.audioBitrate < 32000 || rec.audioBitrate > 320000)
+        throw std::invalid_argument("V1_AUDIO_BITRATE must be 32000..320000");
+    if (!rec.audioDevice.empty() && !rec.mp4())
+        throw std::invalid_argument("V1_AUDIO_DEVICE requires MP4 output");
+    rec.osd = env("V1_OSD") == "1";
+    auto label = [](const char* key) {
+        auto s = env(key);
+        if (s.size() > 40 || s.find_first_not_of(
+                " ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-+.,:/_") != std::string::npos)
+            throw std::invalid_argument(std::string("Invalid OSD label: ") + key);
+        return s;
+    };
+    rec.deviceId = label("V1_OSD_ID");
+    rec.gps = label("V1_OSD_GPS");
+    rec.watermark = label("V1_OSD_TEXT");
     auto nonnegative = [&](const char* name, int& value) {
         if (env(name) != "0") positiveInt(name, value);
     };

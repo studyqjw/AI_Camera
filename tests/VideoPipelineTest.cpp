@@ -3,6 +3,7 @@
 #endif
 // 单独链接 VideoPipeline、RawFrameQueue、FramePool 和 InferencePool，模拟板端硬件。
 #include "pipeline/VideoPipeline.hpp"
+#include "recording/RecordingBranch.hpp"
 #include "camera/Camera.hpp"
 #include "core/PipelineStats.hpp"
 #include "hardware/RgaProcessor.hpp"
@@ -62,6 +63,11 @@ bool MppEncoder::init(const EncoderConfig&) { return true; }
 bool MppEncoder::getHeader(std::vector<uint8_t>&) { return true; }
 bool MppEncoder::encode(const CameraFrame& f, std::vector<uint8_t>& out)
 {
+    if (f.size == 320*240*3/2) {
+        assert(f.data[2*320+2] != 101);
+        out = {42};
+        return true;
+    }
     assert(f.data[0] == (drawing ? 145 : uint8_t(f.sequence)));
     out = {f.data[0]};
     return true;
@@ -100,6 +106,23 @@ struct ProbeOutput : VideoOutput {
 
 int main()
 {
+    {
+        AppConfig osd;
+        osd.camera.width = 320;
+        osd.camera.height = 240;
+        osd.recording.osd = true;
+        ProbeOutput probe;
+        RecordingBranch branch(osd.camera, osd.recording, {&probe}, [] {});
+        auto original = std::make_shared<CameraFrame>();
+        original->size = 320*240*3/2;
+        original->data.reset(new uint8_t[original->size]);
+        std::fill_n(original->data.get(), original->size, 101);
+        assert(branch.submit(original));
+        branch.close();
+        assert(branch.finish());
+        assert(probe.bytes.size() == 1 && probe.bytes[0] == 42);
+        assert(original->data[2*320+2] == 101);
+    }
     AppConfig cfg;
     cfg.camera.width = cfg.camera.height = 2;
     std::atomic<bool> stop{false};

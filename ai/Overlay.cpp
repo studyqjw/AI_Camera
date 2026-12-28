@@ -107,6 +107,8 @@ SharedFrame overlay(FramePool& pool, SharedFrame source,
     if (!dst) return source;
     if (dst->size != source->size) throw std::invalid_argument("Overlay pool size mismatch");
     dst->sequence = source->sequence;
+    dst->capturedUs = source->capturedUs;
+    dst->wallSeconds = source->wallSeconds;
     auto* y = dst->data.get();
     std::memcpy(y,source->data.get(),source->size);
     auto* uv = y + size_t(w)*h;

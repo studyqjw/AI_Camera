@@ -31,6 +31,10 @@ struct RecordingConfig {
     bool eventMode = false;
     int preSeconds = 0, postSeconds = 0;
     int preBufferMiB = 64;
+    std::string audioDevice; // empty disables PCM capture
+    int audioBitrate = 128000;
+    bool osd = false;
+    std::string deviceId, gps, watermark;
     bool mp4() const {
         const auto n = path.size();
         return n >= 4 && path[n-4] == '.' && (path[n-3] == 'm' || path[n-3] == 'M') &&

@@ -499,6 +499,8 @@ std::optional<CameraFrame> V4L2_Camera::readFrame(int timeoutMs)
         frameSize,
         buffer.sequence
     };
+    if ((buffer.flags & V4L2_BUF_FLAG_TIMESTAMP_MASK) == V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC)
+        frame.capturedUs = int64_t(buffer.timestamp.tv_sec) * 1000000 + buffer.timestamp.tv_usec;
 
     try
     {

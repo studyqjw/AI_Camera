@@ -17,10 +17,38 @@ V1_RECORD_BITRATE=8000000 V1_RECORD_GOP=30 V1_SEGMENT_SECONDS=300 \
 ./app /dev/video11 patrol.mp4 0
 ```
 
-- 输出名以 .mp4 结尾时使用分片 MP4（fMP4），只封装 H.264 视频。未指定路径时仍使用 test.h264 裸流，裸流沿用覆盖写入行为，不提供分段和恢复保护。
+- 输出名以 .mp4 结尾时使用分片 MP4（fMP4），默认封装 H.264，可开启 AAC 音轨。未指定路径时仍使用 test.h264 裸流，裸流沿用覆盖写入行为，不提供分段和恢复保护。
 - V1_SEGMENT_SECONDS 留空或为 0 时使用单文件。正整数表示目标秒数，只能用于 MP4。按写入帧数和配置帧率计算播放时长，达到目标后在下一 IDR 前切段。掉帧时播放时长可能短于现场实际时长。当前支持无 B 帧、每包一个访问单元的同步 MPP 编码。
 - 分段名为 patrol-000001.mp4、patrol-000002.mp4 等。重启时从同组文件和遗留 .part 的最大编号继续。连续录像且不分段时，单文件遇到重名报错。默认不自动删除旧录像。
 - 目标文件系统需要支持目录 fsync 和 Linux renameat2 的 RENAME_NOREPLACE。上线前用实际存储卡完成短录、停止、重启和回放验证。
+
+## ALSA 采集、AAC 音轨与录像水印
+
+默认不打开麦克风，也不绘制水印。在板端用 `arecord -l` 和 `arecord -L` 核对采集设备，替换示例中的声卡和设备编号。音频要求运行时有 libasound.so.2，FFmpeg 需启用原生 AAC 编码器。仓库附带的 ARM64 库和 deploy/build-ffmpeg.sh 均已更新。外部 FFmpeg 安装需同步重建。
+
+```bash
+V1_AUDIO_DEVICE=plughw:0,0 V1_AUDIO_BITRATE=128000 \
+V1_OSD=1 V1_OSD_ID=RK-01 V1_OSD_TEXT="PATROL 01" \
+V1_SEGMENT_SECONDS=300 ./app /dev/video11 patrol.mp4 0
+```
+
+| 变量 | 默认值 | 作用 |
+|---|---|---|
+| V1_AUDIO_DEVICE | 空 | 设为 default 或具体 ALSA PCM 名称开启本地 MP4 音轨。设备打开失败时报告错误 |
+| V1_AUDIO_BITRATE | 128000 | AAC 目标码率，允许 32000 到 320000 bit/s |
+| V1_OSD | 0 | 1 在本地录像上烧录 REC 和系统本地日期时间，支持 H.264 和 MP4 |
+| V1_OSD_ID | 空 | 设备编号 |
+| V1_OSD_GPS | 空 | 固定坐标文本，例如 31.2304,121.4737。未接入实时定位，请勿将固定坐标当成实时位置 |
+| V1_OSD_TEXT | 空 | 自定义水印 |
+
+每个可选文本最多 40 个 ASCII 字符，可使用英文字母、数字、空格和 `-+.,:/_`，英文字母按大写显示。请设置板端时区和系统时间。水印在录像缩放后绘制；原尺寸录像开启水印时增加一次 NV12 复制，保持 AI 输入和网络画面不变。极小画面可能裁掉文字。网络推流仍为纯视频。
+
+### 同步和缓存
+
+- 独立线程按 48 kHz、双声道、S16_LE 读取 PCM，结合 ALSA 剩余采样数估计采集时刻。录像线程把交错样本转为平面浮点交给 FFmpeg AAC 编码器。启动前或采集短暂中断时缺失的样本补静音。持续无数据约两秒或不可恢复的采集错误会报告失败。
+- 开启音频后，视频使用 V4L2 单调时间戳，不可用时取应用出队时刻。每个 MP4 以首帧为零点，根据经过的时间从 PCM 缓存取样，按采样数推进音轨。段尾不足一个 AAC 帧时补静音，可能多出约 21.3 ms。关闭音频时沿用固定帧率时间轴。分段和预录、延录的触发条件仍按视频帧数计算。
+- 事件模式待机期间也采集声音。音频历史缓存独立于 V1_PRE_BUFFER_MIB，PCM 每秒约 192 kB。预录时额外保留一个 GOP 和调度余量，预录秒数加 GOP 秒数向下取整再加 1 不得超过 300。音频从录像分支打开输出时开始，最初少量画面可能早于首个可用样本。
+- 建议在实际设备上通过同时拍手和取景测试起始偏移，长录后再次拍手核对漂移。用 `ffprobe -v error -show_streams patrol-000001.mp4` 检查两条流。音轨时长接近视频时长不能单独证明口型同步。
 
 ## 循环录像与剩余空间
 
@@ -83,6 +111,8 @@ ffprobe -v error -count_frames -show_entries stream=width,height,nb_read_frames 
 ffmpeg -f lavfi -i testsrc2=size=320x240:rate=25 -frames:v 30 -c:v libx264 \
   -bf 0 -g 30 -x264-params aud=1:scenecut=0 -f h264 sample.h264
 python3 tests/test-mp4.py /usr sample.h264
+# 另需 libasound.so.2、ALSA file/null 插件、AAC 编码器和支持 AAC 解码的 ffprobe
+V1_TEST_AUDIO=1 python3 tests/test-mp4.py /usr sample.h264
 ```
 
 测试将一个 GOP 重复写入，逐帧验证分段后的尺寸、首帧和时间戳，检查重名保护、进程中断和尾部截断恢复。真实断电测试请在非生产测试卡上进行，重启后核对已封口文件和最后一个 .part 的可解码帧数。

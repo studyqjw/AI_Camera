@@ -1,4 +1,6 @@
 #include "recording/RecordingBranch.hpp"
+#include "recording/Osd.hpp"
+#include <cstring>
 #include "hardware/MppEncoder.hpp"
 #include "hardware/RgaProcessor.hpp"
 #include <iostream>
@@ -24,12 +26,12 @@ public:
         return true;
     }
 
-    bool send(const std::vector<uint8_t>& bytes)
+    bool send(const std::vector<uint8_t>& bytes, int64_t timestamp)
     {
         if (bytes.empty())
             return true;
         for (auto* sink : sinks)
-            if (!sink->write(bytes))
+            if (!sink->writeAt(bytes, timestamp))
                 return false;
         return true;
     }
@@ -52,7 +54,7 @@ private:
 RecordingBranch::RecordingBranch(const CameraConfig& camera, const RecordingConfig& recording,
                                  const std::vector<VideoOutput*>& outputs,
                                  std::function<void()> requestStop, PipelineStats* stats)
-    : camera(camera), config(recording.encoder(camera)), outputs(outputs), requestStop(std::move(requestStop)),
+    : camera(camera), config(recording.encoder(camera)), settings(recording), outputs(outputs), requestStop(std::move(requestStop)),
       stats(stats), worker(&RecordingBranch::recordLoop, this)
 {}
 
@@ -135,9 +137,10 @@ bool RecordingBranch::recordFrames()
                        camera.height != config.height;
 
     
+    int64_t timestamp = 0;
     auto send = [&] {
         if (output.empty()) return true;
-        if (!timed(stats ? &stats->recording.write : nullptr, [&] { return session.send(output); }))
+        if (!timed(stats ? &stats->recording.write : nullptr, [&] { return session.send(output, timestamp); }))
             return false;
         if (stats) {
             stats->recording.packets.add();
@@ -154,6 +157,7 @@ bool RecordingBranch::recordFrames()
         while (frame)
         {
             const auto& nv12 = *frame;
+            timestamp = nv12.capturedUs;
             if (scale && !timed(stats ? &stats->rga.resize : nullptr,
                                 [&] { return rga.resizeNV12(nv12, resized, camera, config); }))
             {
@@ -163,10 +167,22 @@ bool RecordingBranch::recordFrames()
                 break;
             }
 
+            // 同尺寸时先复制，避免修改 AI 和网络线程仍在读取的公共帧。
+            if (settings.osd) {
+                if (!scale) {
+                    if (!resized.data || resized.size != nv12.size) {
+                        resized.data.reset(new uint8_t[nv12.size]);
+                        resized.size = nv12.size;
+                    }
+                    resized.sequence = nv12.sequence;
+                    std::memcpy(resized.data.get(), nv12.data.get(), nv12.size);
+                }
+                drawOsd(resized, config, settings, nv12.wallSeconds);
+            }
             // 编码或写入失败时不再向故障编码器或文件提交数据。
             canFlush = false;
             const bool encoded = timed(stats ? &stats->recording.encode : nullptr,
-                                       [&] { return encoder.encode(scale ? resized : nv12, output); });
+                                       [&] { return encoder.encode(scale || settings.osd ? resized : nv12, output); });
             if (encoded && stats) stats->recording.encoded.add();
             if (!encoded || !send())
             {

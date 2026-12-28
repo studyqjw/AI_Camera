@@ -111,6 +111,13 @@ void VideoPipeline::captureLoop(RunState& state, const char* device,
                 continue;
             }
             lastFrame = Clock::now();
+            const auto dequeuedUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                lastFrame.time_since_epoch()).count();
+            // 优先使用驱动的单调时钟时间戳，异常值或不支持时用出队时间。
+            if (raw->capturedUs <= 0 || raw->capturedUs > dequeuedUs ||
+                raw->capturedUs < dequeuedUs - 5000000)
+                raw->capturedUs = dequeuedUs;
+            raw->wallSeconds = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
             bool replaced = false;
             if (!state.queue.push(std::move(*raw), RawFrameQueue::Full::ReplaceOldest, stats ? &replaced : nullptr))
                 break;
@@ -178,6 +185,8 @@ bool VideoPipeline::processLoop(RunState& state, uint64_t limit, RecordingBranch
         }
 
         // NV12 归还交换出的池缓冲，YUYV 归还已完成转换的源缓冲。
+        frame->capturedUs = raw->capturedUs;
+        frame->wallSeconds = raw->wallSeconds;
         state.captureBuffer.recycle(std::move(*raw));
         //  4.将可写帧转换为共享只读帧（只是从shared_ptr<CameraFrame> 转为shared_ptr<const CameraFrame>）
         SharedFrame shared = std::move(frame);

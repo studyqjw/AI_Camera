@@ -31,6 +31,7 @@ private:
 
     CameraConfig camera;
     EncoderConfig config;
+    RecordingConfig settings;
     std::vector<VideoOutput*> outputs;
     std::function<void()> requestStop;
     PipelineStats* stats;

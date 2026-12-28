@@ -15,6 +15,7 @@ find_package(Threads REQUIRED)
 if(V1_BUILD_APP OR BUILD_TESTING)
     add_library(video_common STATIC
         "${ROOT}/common/AppConfig.cpp"
+        "${ROOT}/recording/Osd.cpp"
         "${ROOT}/core/PipelineStats.cpp"
         "${ROOT}/core/FramePool.cpp"
         "${ROOT}/ai/InferencePool.cpp")
@@ -42,6 +43,7 @@ if(V1_BUILD_APP)
 
     if(V1_FFMPEG)
         target_sources(app PRIVATE "${ROOT}/recording/Mp4Writer.cpp"
+                                   "${ROOT}/recording/AudioTrack.cpp"
                                    "${ROOT}/recording/SegmentStorage.cpp"
                                    "${ROOT}/network/NetworkBranch.cpp"
                                    "${ROOT}/network/FFmpegStreamOutput.cpp")
