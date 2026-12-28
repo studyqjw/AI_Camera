@@ -1,18 +1,22 @@
 # V1 摄像头录像与推流架构
 
+遇到具体故障或准备改代码时，先看[按症状定位、修改与验收](Maintenance.zh-CN.md)。
+
 从 [main.cpp](../main.cpp) 进入程序，沿 [VideoPipeline.cpp](../pipeline/VideoPipeline.cpp) 的 processLoop 和 [RecordingBranch.cpp](../recording/RecordingBranch.cpp) 的 recordFrames 阅读，就能看到一帧图像如何变成文件和网络视频。以下以当前模块目录和根目录 构建入口为准，参数是配置目标，未在开发板实测。
 
 ## 1　视频从哪里来，到哪里去
 
 ```mermaid
 flowchart TD
- A["采集线程 · V4L2_Camera"] -->|YUYV| B["RawFrameQueue · 最多 5 帧"]
- B --> C["公共处理线程 · RGA 写入 FramePool"]
- C --> D["录像队列 · 最多 5 帧 → 录像线程按需缩放"]
+ A["采集线程 · V4L2_Camera"] --> B["RawFrameQueue · 最多 5 帧"]
+ B -->|YUYV 经 RGA 转换| C["池中原始 NV12"]
+ B -->|原生 NV12 交换缓冲| C
+ C --> O["可选标注副本或原帧"]
+ O --> D["录像队列 · 最多 5 帧 → 录像线程按需缩放"]
  D --> E["主路 MPP · H.264"]
  E --> F["OutputSession → VideoWriter → test.h264"]
  C --> T["AiBranch → InferencePool"]
- C -.共享原尺寸 NV12.-> G["可选网络队列 · 最多 5 帧"]
+ O -.共享原尺寸 NV12.-> G["可选网络队列 · 最多 5 帧"]
  G --> H["子码流线程 · 直接编码原尺寸 NV12"]
  H --> I["独立 MPP · H.264"]
  I --> J["FFmpegStreamOutput"]
@@ -20,7 +24,7 @@ flowchart TD
  J --> L["RTMP 发布线程 · FLV"]
 ```
 
-公共处理线程同步完成 RGA 转换后分发共享引用。录像、推流和 AI 分支约定只读像素，异步消费者保留引用直至读取完成。最后一个引用释放后，FramePool 自动回收缓冲区。MPP 编码仍有内部复制。当前池预留 17 帧，覆盖录像、网络各 5 个等待和 1 个在用槽位、AI 的 3 个工作和 1 个等待槽位，以及 1 个 RGA 写入槽位。640×480 约占 7.47 MiB，4K 约占 202 MiB。池耗尽时跳过当前帧。
+公共处理线程统一得到 NV12 后分发共享引用。AI 读取原帧，录像和网络共享输出帧。异步消费者保留引用直至读取完成。最后一个引用释放后，FramePool 自动回收缓冲区。MPP 编码仍有内部复制。默认池预留 17 帧，按录像、网络各 5 个等待和 1 个在用槽位、AI 的 3 个工作和 1 个等待槽位，以及 1 个公共写入槽位计算。640×480 约占 7.47 MiB，3840×2160 约占 202 MiB。公共借帧失败会跳过当前帧，额外借标注帧失败则回退到原帧。
 
 | 当前配置 | 本地录像 | 网络子码流 |
 |---|---|---|
@@ -62,9 +66,9 @@ sequenceDiagram
  M->>C: 启动 captureLoop
  M->>R: 创建 RecordingBranch 并启动 recordLoop
  loop 逐帧处理
- C->>Q: 移入 YUYV
+ C->>Q: 移入 NV12 或 YUYV
  Q->>M: 取最早保留的帧
- M->>M: 从池中借帧并转 NV12
+ M->>M: 借帧并交换 NV12 缓冲或转换 YUYV，按需生成标注副本
  opt 已启用推流
  M->>N: 提交共享引用，异步处理
  end
